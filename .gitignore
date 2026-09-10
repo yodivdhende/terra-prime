@@ -16,8 +16,11 @@ site/Thumbs.db
 # Env
 *.env
 *.env.*
-*!.env.example
-*!.env.test
+!.env.example
+!.env.test
+
+# Venue WiFi, server address and card secret
+config/venue.json
 
 # Vite
 site/vite.config.js.timestamp-*
@@ -30,3 +33,6 @@ cyd/.vscode
 #google credentials
 *google-api-credentials.json
 *google-service-account-key.json
+
+*.pnpm-store
+

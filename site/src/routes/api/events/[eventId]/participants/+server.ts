@@ -4,9 +4,9 @@ import {
   isCharacterVersionBare,
   type CharacterVersionBare,
 } from '$lib/db/character_version.repo';
-import { eventParticipantsRepo, isEventParticapant } from '$lib/db/event_participants.repo';
+import { eventPlayersRepo, isEventPlayer } from '$lib/db/event_players.repo';
 import { isNumberOrError } from '$lib/request.utils';
-import { BadRequest } from '$lib/types/errors';
+import { BadRequest, NotFoundRequest } from '$lib/types/errors';
 import { getSessionToken } from '$lib/utils/cookies';
 import { authGuard, authGuardForUser, handleRequest } from '$lib/utils/request';
 import { json, type RequestHandler } from '@sveltejs/kit';
@@ -24,16 +24,29 @@ function isCharacterWithVersions(value: unknown): value is CharacterWithVersions
     typeof value === 'object' &&
     value !== null &&
     'id' in value &&
-    ((value as any).id === null || typeof (value as any).id === 'number') &&
+    (value.id === null || typeof value.id === 'number') &&
     'name' in value &&
-    typeof (value as any).name === 'string' &&
+    typeof value.name === 'string' &&
     'ownerId' in value &&
-    typeof (value as any).ownerId === 'number' &&
+    typeof value.ownerId === 'number' &&
     'ownerName' in value &&
-    typeof (value as any).ownerName === 'string' &&
+    typeof value.ownerName === 'string' &&
     'versions' in value &&
-    Array.isArray((value as any).versions) &&
-    (value as any).versions.every(isCharacterVersionBare)
+    Array.isArray(value.versions) &&
+    value.versions.every(isCharacterVersionBare)
+  );
+}
+
+type ParticipantVersionBody = {
+  characterVersionId: number;
+};
+
+function isParticipantVersionBody(value: unknown): value is ParticipantVersionBody {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'characterVersionId' in value &&
+    typeof value.characterVersionId === 'number'
   );
 }
 
@@ -42,7 +55,44 @@ export const GET: RequestHandler = async ({ cookies, params }) => {
     await authGuardForUser(getSessionToken(cookies), ['admin']);
     const { eventId } = params;
     const numberId = isNumberOrError(eventId);
-    return json(await eventParticipantsRepo.getPerticipants({ eventId: numberId }));
+    return json(await eventPlayersRepo.getPlayers({ eventId: numberId }));
+  });
+};
+
+/**
+ * Attach an *existing* character version to an event. `PUT` above is character-shaped — it clones
+ * the last version into a new one — so linking a version an organiser picked from a list needs its
+ * own verb. The owner is derived from the version server-side; the client never supplies a userId.
+ */
+export const POST: RequestHandler = async ({ cookies, params, request }) => {
+  return handleRequest(async () => {
+    await authGuard(getSessionToken(cookies), ['admin']);
+    const eventId = isNumberOrError(params.eventId);
+    const body = await request.json();
+    if (!isParticipantVersionBody(body)) throw new BadRequest();
+
+    const version = await characterVersionRepo.getWithId(body.characterVersionId);
+    if (version == null) throw new NotFoundRequest('character version not found');
+    const character = await characterRepo.getById(version.characterId);
+    if (character.kind === 'npc')
+      throw new BadRequest('npc characters are assigned through /api/events/[eventId]/extras');
+
+    // `Event_Players` is keyed on (Event, User), so a second version for the same owner would
+    // silently replace the first. Refuse instead and let the admin remove the existing row.
+    const existingParticipation = await eventPlayersRepo.getPlayerForUser({
+      eventId,
+      userId: character.ownerId,
+    });
+    if (existingParticipation != null)
+      throw new BadRequest('owner already participates in this event');
+
+    await eventPlayersRepo.participate({
+      eventId,
+      userId: character.ownerId,
+      characterVersionId: body.characterVersionId,
+    });
+
+    return new Response();
   });
 };
 
@@ -50,7 +100,6 @@ export const PUT: RequestHandler = async ({ cookies, params, request }) => {
   return handleRequest(async () => {
     await authGuard(getSessionToken(cookies), ['admin']);
     const eventId = isNumberOrError(params.eventId);
-    console.dir(request)
     const body = await request.json();
     if (!isCharacterWithVersions(body)) throw new BadRequest();
 
@@ -65,7 +114,7 @@ export const PUT: RequestHandler = async ({ cookies, params, request }) => {
             ownerName: body.ownerName,
           }
       ),
-      eventParticipantsRepo.getUserParticipation({ eventId, userId: body.ownerId }),
+      eventPlayersRepo.getPlayerForUser({ eventId, userId: body.ownerId }),
     ]);
     if (characterId == null) throw new BadRequest();
 
@@ -82,11 +131,12 @@ export const PUT: RequestHandler = async ({ cookies, params, request }) => {
       characterId,
     });
 
-    await eventParticipantsRepo.participate({
+    await eventPlayersRepo.participate({
       eventId,
       userId: body.ownerId,
       characterVersionId,
     });
+
     return new Response();
   });
 };
@@ -95,8 +145,8 @@ export const DELETE: RequestHandler = async ({ cookies, request }) => {
   return handleRequest(async () => {
     await authGuard(getSessionToken(cookies), ['admin']);
     const body = await request.json();
-    if (isEventParticapant(body) == false) throw new BadRequest();
-    await eventParticipantsRepo.withdraw({ eventId: body.eventId, characterVersionId: body.characterVersion });
+    if (isEventPlayer(body) == false) throw new BadRequest();
+    await eventPlayersRepo.withdraw({ eventId: body.eventId, characterVersionId: body.characterVersion });
     return new Response();
   });
 };

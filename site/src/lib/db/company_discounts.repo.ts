@@ -1,75 +1,83 @@
-import { mysqlconnFn } from './mysql';
+import { eq } from 'drizzle-orm';
+import { db } from './mysql';
+import {
+	companyDiscountsExpertise,
+	companyDiscountsImplants,
+	companyDiscountsItems
+} from './schema';
 
 export type CompanyDiscounts = {
 	items: { itemId: number; discount: number }[];
 	implants: { implantId: number; discount: number }[];
-	skills: { skillId: number; discount: number }[];
+	expertise: { expertiseId: number; discount: number }[];
 };
 
 class CompanyDiscountsRepo {
 	public async getByCompany(companyId: number): Promise<CompanyDiscounts> {
-		const connection = await mysqlconnFn();
+		const [items, implants, expertise] = await Promise.all([
+			db
+				.select({ itemId: companyDiscountsItems.itemId, discount: companyDiscountsItems.discount })
+				.from(companyDiscountsItems)
+				.where(eq(companyDiscountsItems.companyId, companyId)),
+			db
+				.select({
+					implantId: companyDiscountsImplants.implantId,
+					discount: companyDiscountsImplants.discount
+				})
+				.from(companyDiscountsImplants)
+				.where(eq(companyDiscountsImplants.companyId, companyId)),
+			db
+				.select({
+					expertiseId: companyDiscountsExpertise.expertiseId,
+					discount: companyDiscountsExpertise.discount
+				})
+				.from(companyDiscountsExpertise)
+				.where(eq(companyDiscountsExpertise.companyId, companyId))
+		]);
 
-		const [items] = await connection.execute(
-			`SELECT Item as itemId, Discount as discount FROM Company_Discounts_Items WHERE Company = ?`,
-			[companyId]
-		);
-		const [implants] = await connection.execute(
-			`SELECT Implant as implantId, Discount as discount FROM Company_Discounts_Implants WHERE Company = ?`,
-			[companyId]
-		);
-		const [skills] = await connection.execute(
-			`SELECT Skill as skillId, Discount as discount FROM Company_Discounts_Skills WHERE Company = ?`,
-			[companyId]
-		);
-
-		return {
-			items: Array.isArray(items) ? (items as { itemId: number; discount: number }[]) : [],
-			implants: Array.isArray(implants)
-				? (implants as { implantId: number; discount: number }[])
-				: [],
-			skills: Array.isArray(skills) ? (skills as { skillId: number; discount: number }[]) : []
-		};
+		return { items, implants, expertise };
 	}
 
 	public async setDiscounts(companyId: number, discounts: CompanyDiscounts): Promise<void> {
-		const connection = await mysqlconnFn().getConnection();
-		await connection.beginTransaction();
-		try {
-			await connection.execute(`DELETE FROM Company_Discounts_Items WHERE Company = ?`, [companyId]);
-			await connection.execute(`DELETE FROM Company_Discounts_Implants WHERE Company = ?`, [companyId]);
-			await connection.execute(`DELETE FROM Company_Discounts_Skills WHERE Company = ?`, [companyId]);
+		await db.transaction(async (tx) => {
+			await tx.delete(companyDiscountsItems).where(eq(companyDiscountsItems.companyId, companyId));
+			await tx
+				.delete(companyDiscountsImplants)
+				.where(eq(companyDiscountsImplants.companyId, companyId));
+			await tx
+				.delete(companyDiscountsExpertise)
+				.where(eq(companyDiscountsExpertise.companyId, companyId));
 
-			for (const { itemId, discount } of discounts.items) {
-				await connection.execute(
-					`INSERT INTO Company_Discounts_Items (Company, Item, Discount) VALUES (?, ?, ?)`,
-					[companyId, itemId, discount]
-				);
-			}
-			for (const { implantId, discount } of discounts.implants) {
-				await connection.execute(
-					`INSERT INTO Company_Discounts_Implants (Company, Implant, Discount) VALUES (?, ?, ?)`,
-					[companyId, implantId, discount]
-				);
-			}
-			for (const { skillId, discount } of discounts.skills) {
-				await connection.execute(
-					`INSERT INTO Company_Discounts_Skills (Company, Skill, Discount) VALUES (?, ?, ?)`,
-					[companyId, skillId, discount]
-				);
-			}
-
-			await connection.commit();
-		} catch (err) {
-			await connection.rollback();
-			throw err;
-		} finally {
-			connection.release();
-		}
+			if (discounts.items.length > 0)
+				await tx
+					.insert(companyDiscountsItems)
+					.values(discounts.items.map((row) => ({ companyId, ...row })));
+			if (discounts.implants.length > 0)
+				await tx
+					.insert(companyDiscountsImplants)
+					.values(discounts.implants.map((row) => ({ companyId, ...row })));
+			if (discounts.expertise.length > 0)
+				await tx
+					.insert(companyDiscountsExpertise)
+					.values(discounts.expertise.map((row) => ({ companyId, ...row })));
+		});
 	}
 }
 
 export const companyDiscountsRepo = new CompanyDiscountsRepo();
+
+function isDiscountRow(row: unknown, idKey: string): boolean {
+	if (typeof row !== 'object' || row === null) return false;
+	const record = row as Record<string, unknown>;
+	return (
+		idKey in record &&
+		typeof record[idKey] === 'number' &&
+		'discount' in record &&
+		typeof record.discount === 'number' &&
+		record.discount >= 0 &&
+		record.discount <= 100
+	);
+}
 
 export function isCompanyDiscounts(obj: unknown): obj is CompanyDiscounts {
 	return (
@@ -77,9 +85,12 @@ export function isCompanyDiscounts(obj: unknown): obj is CompanyDiscounts {
 		obj !== null &&
 		'items' in obj &&
 		Array.isArray(obj.items) &&
+		obj.items.every((row) => isDiscountRow(row, 'itemId')) &&
 		'implants' in obj &&
 		Array.isArray(obj.implants) &&
-		'skills' in obj &&
-		Array.isArray(obj.skills)
+		obj.implants.every((row) => isDiscountRow(row, 'implantId')) &&
+		'expertise' in obj &&
+		Array.isArray(obj.expertise) &&
+		obj.expertise.every((row) => isDiscountRow(row, 'expertiseId'))
 	);
 }

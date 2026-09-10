@@ -3,3 +3,10 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+
+# real SD card config (credentials)
+sd-example/config.json
+
+
+# written by the nm-cyd-c5 platform on every build
+src/idf_component.yml*

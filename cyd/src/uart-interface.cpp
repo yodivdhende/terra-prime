@@ -1,19 +1,26 @@
 #include <Arduino.h>
 #include <log.h>
 #include <globals.h>
-#include <web-socket.h>
+#include <mqtt-client.h>
 
 unsigned long lastMessageTimeStamp = 0;
 String lastMessage = "";
 String receivedMessage = "";
 int timeUnit = 1000;
 
+void uartSerialSetup()
+{
+#ifdef DOCK_RX_PIN
+    DOCK_SERIAL.begin(115200, SERIAL_8N1, DOCK_RX_PIN, DOCK_TX_PIN);
+#endif
+}
+
 void uartSerialLoop()
 {
-    if (Serial.available())
+    if (DOCK_SERIAL.available())
     {
         Serial.print('-');
-        char incommingChar = Serial.read();
+        char incommingChar = DOCK_SERIAL.read();
         if (incommingChar == '\n')
         {
             Serial.println("SerialMessage: ");
@@ -21,7 +28,7 @@ void uartSerialLoop()
             lastMessage = receivedMessage;
             receivedMessage = "";
             lastMessageTimeStamp = millis();
-            sendLink(lastMessage, true);
+            publishPortConnected(lastMessage);
         }
         if(isAscii(incommingChar))
         {
@@ -32,6 +39,6 @@ void uartSerialLoop()
     // {
     //     receivedMessage = "";
     //     lastMessageTimeStamp = 0;
-    //     sendLink(lastMessage, false);
+    //     publishPortDisconnected(lastMessage);
     // }
 }

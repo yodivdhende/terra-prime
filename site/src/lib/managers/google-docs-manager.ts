@@ -1,5 +1,5 @@
 import { google } from 'googleapis';
-import { VITE_GOOGLE_CLIENT_EMAIL, VITE_GOOGLE_PRIVATE_KEY } from '$env/static/private';
+import { VITE_GOOGLE_CLIENT_EMAIL, VITE_GOOGLE_PRIVATE_KEY } from '$app/env/private';
 
 const SCOPES = [
 	'https://www.googleapis.com/auth/drive',
@@ -44,7 +44,7 @@ export class GoogleDocsManager {
 			console.warn('could not set anyone-with-link permission on backstory doc', err);
 		}
 
-		return `https://docs.google.com/document/d/${docId}/edit`;
+		return docId;
 	}
 }
 

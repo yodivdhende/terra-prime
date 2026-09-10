@@ -1,77 +1,32 @@
-import { mysqlconnFn } from './mysql';
+import { eq } from 'drizzle-orm';
+import { db } from './mysql';
+import { emailTemplates } from './schema';
+
+const templateColumns = {
+	id: emailTemplates.id,
+	key: emailTemplates.key,
+	docUrl: emailTemplates.docUrl
+};
 
 class EmailTemplateRepo {
 	public async getAll(): Promise<EmailTemplate[]> {
-		try {
-			const connection = mysqlconnFn();
-			const [result] = await connection.execute(`
-				SELECT
-					t.Id as id,
-					t.\`Key\` as \`key\`,
-					t.DocUrl as docUrl
-				FROM Email_Templates t
-			`);
-			if (Array.isArray(result) === false) return [];
-			const templates: EmailTemplate[] = [];
-			for (let row of result) {
-				if (isEmailTemplate(row)) templates.push(row);
-				else
-					console.error(`%c sql result is not an email template`, `background:red;color:black`, {
-						row
-					});
-			}
-			return templates;
-		} catch (err) {
-			throw err;
-		}
+		return db.select(templateColumns).from(emailTemplates);
 	}
 
 	public async getById(id: number): Promise<EmailTemplate | null> {
-		try {
-			const connection = mysqlconnFn();
-			const [result] = await connection.execute(
-				`
-				SELECT
-					t.Id as id,
-					t.\`Key\` as \`key\`,
-					t.DocUrl as docUrl
-				FROM Email_Templates t
-				WHERE t.Id = ?
-			`,
-				[id]
-			);
-			if (Array.isArray(result) === false) return null;
-			if (result.length === 0) return null;
-			const [row] = result;
-			if (isEmailTemplate(row) === false) return null;
-			return row;
-		} catch (err) {
-			throw err;
-		}
+		const [row] = await db
+			.select(templateColumns)
+			.from(emailTemplates)
+			.where(eq(emailTemplates.id, id));
+		return row ?? null;
 	}
 
 	public async getByKey(key: string): Promise<EmailTemplate | null> {
-		try {
-			const connection = mysqlconnFn();
-			const [result] = await connection.execute(
-				`
-				SELECT
-					t.Id as id,
-					t.\`Key\` as \`key\`,
-					t.DocUrl as docUrl
-				FROM Email_Templates t
-				WHERE t.\`Key\` = ?
-			`,
-				[key]
-			);
-			if (Array.isArray(result) === false) return null;
-			if (result.length === 0) return null;
-			const [row] = result;
-			if (isEmailTemplate(row) === false) return null;
-			return row;
-		} catch (err) {
-			throw err;
-		}
+		const [row] = await db
+			.select(templateColumns)
+			.from(emailTemplates)
+			.where(eq(emailTemplates.key, key));
+		return row ?? null;
 	}
 
 	public save(template: EmailTemplate) {
@@ -80,55 +35,20 @@ class EmailTemplateRepo {
 	}
 
 	public async create({ key, docUrl }: Omit<EmailTemplate, 'id'>) {
-		try {
-			const connection = mysqlconnFn();
-			const [result] = await connection.execute(
-				`
-				INSERT INTO Email_Templates (\`Key\`, DocUrl)
-				VALUES (?, ?)
-			`,
-				[key, docUrl]
-			);
-			if ('serverStatus' in result && result.serverStatus !== 2) return null;
-			if ('insertId' in result === false || result.insertId == null) return null;
-			return result.insertId;
-		} catch (err) {
-			throw err;
-		}
+		const [result] = await db.insert(emailTemplates).values({ key, docUrl });
+		return result.insertId ?? null;
 	}
 
 	public async edit({ id, key, docUrl }: EmailTemplate) {
-		try {
-			const connection = mysqlconnFn();
-			const [result] = await connection.execute(
-				`
-				UPDATE Email_Templates
-				SET \`Key\` = ?,
-				    DocUrl = ?
-				WHERE Id = ?
-			`,
-				[key, docUrl, id]
-			);
-			if ('serverStatus' in result && result.serverStatus !== 2) return null;
-			return id;
-		} catch (err) {
-			throw err;
-		}
+		await db
+			.update(emailTemplates)
+			.set({ key, docUrl })
+			.where(eq(emailTemplates.id, id as number));
+		return id;
 	}
 
 	public async delete({ id }: { id: number }) {
-		try {
-			const connection = mysqlconnFn();
-			await connection.execute(
-				`
-				DELETE FROM Email_Templates
-				WHERE Id = ?
-			`,
-				[id]
-			);
-		} catch (err) {
-			throw err;
-		}
+		await db.delete(emailTemplates).where(eq(emailTemplates.id, id));
 	}
 }
 

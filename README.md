@@ -4,15 +4,15 @@ LARP event management system built with SvelteKit, MySQL, and Docker.
 
 ## Tech Stack
 
-| Layer       | Technology                          |
-| :---------- | :---------------------------------- |
-| Frontend    | SvelteKit 2, Svelte 5, TypeScript   |
-| 3D/Graphics | Three.js, Threlte                   |
-| Runtime     | Node.js 24                          |
-| Database    | MySQL 8.0+                          |
-| Real-time   | WebSocket (ws)                      |
-| Containers  | Docker + Docker Compose             |
-| Package mgr | pnpm                                |
+| Layer       | Technology                        |
+| :---------- | :-------------------------------- |
+| Frontend    | SvelteKit 2, Svelte 5, TypeScript |
+| 3D/Graphics | Three.js, Threlte                 |
+| Runtime     | Node.js 24                        |
+| Database    | MySQL 8.0+                        |
+| Real-time   | MQTT (Mosquitto) to props, SSE to the dashboard |
+| Containers  | Docker + Docker Compose           |
+| Package mgr | pnpm                              |
 
 ---
 
@@ -77,12 +77,12 @@ docker compose up
 
 Services started:
 
-| Service     | URL / Port                   | Description                         |
-| :---------- | :--------------------------- | :---------------------------------- |
-| sveltekit   | http://localhost:5173        | SvelteKit dev server                |
-| db          | localhost:3307               | MySQL 8 database                    |
-| phpMyAdmin  | http://localhost:8081        | Database admin UI                   |
-| migrate     | —                            | One-off migration runner (exits)    |
+| Service    | URL / Port            | Description                      |
+| :--------- | :-------------------- | :------------------------------- |
+| sveltekit  | http://localhost:5173 | SvelteKit dev server             |
+| db         | localhost:3307        | MySQL 8 database                 |
+| phpMyAdmin | http://localhost:8081 | Database admin UI                |
+| migrate    | —                     | One-off migration runner (exits) |
 
 The `migrate` container runs automatically and exits when all migrations are applied. The
 `sveltekit` container waits for migrations to complete before starting.
@@ -111,14 +111,14 @@ docker compose down -v
 
 The `site/dockerfile` uses multi-stage builds:
 
-| Stage          | Purpose                                          |
-| :------------- | :----------------------------------------------- |
-| `base`         | Node 24-slim base with pnpm via Corepack         |
-| `prod-deps`    | Installs production dependencies only            |
-| `build`        | Full build (dev + prod deps, runs `pnpm build`)  |
-| `dev`          | Dev server target — runs `pnpm host` on port 5173 |
-| `migrate-runner` | Runs migrations only, then exits               |
-| `final`        | Production image — runs `node ./build/index.js`  |
+| Stage            | Purpose                                           |
+| :--------------- | :------------------------------------------------ |
+| `base`           | Node 24-slim base with pnpm via Corepack          |
+| `prod-deps`      | Installs production dependencies only             |
+| `build`          | Full build (dev + prod deps, runs `pnpm build`)   |
+| `dev`            | Dev server target — runs `pnpm host` on port 5173 |
+| `migrate-runner` | Runs migrations only, then exits                  |
+| `final`          | Production image — runs `node ./build/index.js`   |
 
 The `compose.yml` targets the `dev` stage for local development and `migrate-runner` for the
 migration service.
@@ -127,8 +127,10 @@ migration service.
 
 ## Database Migrations
 
-Migrations are plain `.sql` files in `site/db/migrations/`, applied in alphabetical order.
-The `_migrations` table tracks which files have already been applied, so re-running is safe.
+The schema is defined in TypeScript under `site/src/lib/db/schema/` with [Drizzle ORM](https://orm.drizzle.team/),
+split by domain (`auth`, `catalog`, `companies`, `characters`, `events`, `relations`).
+Migrations are generated from it into `site/drizzle/`; the `__drizzle_migrations` table tracks which
+have been applied, so re-running is safe. See [docs/database-migrations.md](docs/database-migrations.md).
 
 ### Run migrations manually (host)
 
@@ -145,13 +147,15 @@ docker compose run --rm migrate
 
 ### Adding a new migration
 
-Create a new file following the naming convention:
+Edit the relevant module under `site/src/lib/db/schema/`, then generate the migration:
 
-```
-site/db/migrations/0002_your_description.sql
+```bash
+cd site
+pnpm exec drizzle-kit generate --name your_description
 ```
 
-The file is applied automatically on the next `docker compose up` or `pnpm migrate` run.
+Review the generated SQL, then commit it together with the schema change and `site/drizzle/meta/`.
+It is applied automatically on the next `docker compose up` or `pnpm migrate` run.
 
 ### Seed the database
 

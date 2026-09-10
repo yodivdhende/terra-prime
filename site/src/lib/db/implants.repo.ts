@@ -1,83 +1,91 @@
-import { mysqlconnFn } from './mysql';
+import { and, eq, exists, inArray, or, sql } from 'drizzle-orm';
+import { db } from './mysql';
+import { implantCharacterAccess, implants } from './schema';
+
+const implantColumns = {
+	id: implants.id,
+	name: implants.name,
+	description: implants.description,
+	cost: implants.cost,
+	maxCharges: implants.maxCharges,
+	characterAccess: implants.characterAccess
+};
 
 class ImplantRepo {
 	public async getAll(): Promise<Implant[]> {
-		try {
-			const connection = mysqlconnFn();
-			const [result] = await connection.execute(`
-        SELECT
-          i.Id as id,
-          i.Name as name,
-          i.Description as description,
-          i.Cost as cost,
-          i.Prerequisite as prerequisite
-        FROM Implants i
-        `);
-			if (Array.isArray(result) === false) return [];
-			if (result.length === 0) return [];
-			const implants: Implant[] = [];
-			for (let implantResult of result) {
-				if (isImplants(implantResult)) implants.push(implantResult);
-				else
-					console.error(`%c sql result is not a item`, `background:red;color:black`, {
-						implantResult
-					});
-			}
-			return implants;
-		} catch (err) {
-			throw err;
-		}
+		const rows = await db.select(implantColumns).from(implants);
+		return rows.map((row) => ({ ...row, allowedCharacterIds: [] }));
+	}
+
+	public async getAllForCharacter(characterId: number): Promise<Implant[]> {
+		const rows = await db
+			.select(implantColumns)
+			.from(implants)
+			.where(
+				or(
+					eq(implants.characterAccess, 'all'),
+					and(
+						eq(implants.characterAccess, 'specific'),
+						exists(
+							db
+								.select({ one: sql`1` })
+								.from(implantCharacterAccess)
+								.where(
+									and(
+										eq(implantCharacterAccess.implantId, implants.id),
+										eq(implantCharacterAccess.characterId, characterId)
+									)
+								)
+						)
+					)
+				)
+			);
+		return rows.map((row) => ({ ...row, allowedCharacterIds: [] }));
+	}
+
+	public async getAllAccessibleToAll(): Promise<Implant[]> {
+		const rows = await db
+			.select(implantColumns)
+			.from(implants)
+			.where(eq(implants.characterAccess, 'all'));
+		return rows.map((row) => ({ ...row, allowedCharacterIds: [] }));
 	}
 
 	public async getWithId(id: number) {
-		try {
-			const connection = mysqlconnFn();
-			const [result] = await connection.execute(
-				`
-        SELECT
-          i.Id as id,
-          i.Name as name,
-          i.Description as description,
-          i.Cost as cost,
-          i.Prerequisite as prerequisite
-        FROM Implants i
-		WHERE i.Id = ?
-        `,
-				[id]
-			);
-			if (Array.isArray(result) === false) return null;
-			if (result.length === 0) return null;
-			const [implant] = result;
-			if (isImplants(implant) === false) return null;
-			return implant;
-		} catch (err) {
-			throw err;
-		}
+		const [rows, accessRows] = await Promise.all([
+			db.select(implantColumns).from(implants).where(eq(implants.id, id)),
+			db
+				.select({ characterId: implantCharacterAccess.characterId })
+				.from(implantCharacterAccess)
+				.where(eq(implantCharacterAccess.implantId, id))
+		]);
+		const [implant] = rows;
+		if (implant == null) return null;
+		return { ...implant, allowedCharacterIds: accessRows.map((row) => row.characterId) };
 	}
 
-	public async getWithIds(ids: number) {
-		try {
-			const connection = mysqlconnFn();
-			const [result] = await connection.execute(
-				`
-        SELECT
-          i.Id as id,
-          i.Name as name,
-          i.Description as description,
-          i.Cost as cost
-        FROM Implants i
-				WHERE i.Id in (:ids)
-        `,
-				{ ids }
-			);
-			if (Array.isArray(result) === false) return null;
-			if (result.length === 0) return null;
-			const [implant] = result;
-			if (isImplants(implant) === false) return null;
-			return implant;
-		} catch (err) {
-			throw err;
-		}
+	public async getWithIds(ids: number[]): Promise<Implant[]> {
+		if (ids.length === 0) return [];
+		return db.select(implantColumns).from(implants).where(inArray(implants.id, ids));
+	}
+
+	public async setCharacterAccess(
+		id: number,
+		access: Implant['characterAccess'],
+		characterIds: number[]
+	) {
+		await db.transaction(async (tx) => {
+			await tx
+				.update(implants)
+				.set({ characterAccess: access ?? 'all' })
+				.where(eq(implants.id, id));
+			await tx.delete(implantCharacterAccess).where(eq(implantCharacterAccess.implantId, id));
+			if (access === 'specific' && characterIds.length > 0) {
+				await tx
+					.insert(implantCharacterAccess)
+					.values(characterIds.map((characterId) => ({ implantId: id, characterId })));
+			}
+		});
 	}
 
 	public save(implant: Implant) {
@@ -85,58 +93,62 @@ class ImplantRepo {
 		return this.edit(implant);
 	}
 
-	public async create({ name, description, prerequisite }: Omit<Implant, 'id'>) {
-		try {
-			const connection = mysqlconnFn();
-			const [result] = await connection.execute(
-				`
-				INSERT INTO Implants (Name, Description, Prerequisite)
-				Values (?,?,?)
-        `,
-				[name, description, prerequisite ?? null]
-			);
-			if ('serverStatus' in result && result.serverStatus !== 2) return null;
-			if ('insertId' in result === false || result.insertId == null) return null;
-			return result.insertId;
-		} catch (err) {
-			throw err;
-		}
+	public async saveBulk(items: Implant[]) {
+		const toCreate = items.filter((i) => i.id == null);
+		const toUpdate = items.filter((i) => i.id != null);
+		await db.transaction(async (tx) => {
+			if (toCreate.length > 0) {
+				await tx.insert(implants).values(
+					toCreate.map((i) => ({
+						name: i.name,
+						description: i.description,
+						cost: i.cost ?? 0,
+						maxCharges: i.maxCharges ?? 0
+					}))
+				);
+			}
+			if (toUpdate.length > 0) {
+				await tx
+					.insert(implants)
+					.values(
+						toUpdate.map((i) => ({
+							id: i.id as number,
+							name: i.name,
+							description: i.description,
+							cost: i.cost ?? 0,
+							maxCharges: i.maxCharges ?? 0
+						}))
+					)
+					.onDuplicateKeyUpdate({
+						set: {
+							name: sql`VALUES(\`Name\`)`,
+							description: sql`VALUES(\`Description\`)`,
+							cost: sql`VALUES(\`Cost\`)`,
+							maxCharges: sql`VALUES(\`MaxCharges\`)`
+						}
+					});
+			}
+		});
 	}
 
-	public async edit({ id, name, description, prerequisite }: Implant) {
-		try {
-			const connection = mysqlconnFn();
-			const [result] = await connection.execute(
-				`
-				UPDATE Implants
-				SET Name = ?,
-				Description = ?,
-				Prerequisite = ?
-				WHERE Id = ?
-        `,
-				[name, description, prerequisite ?? null, id]
-			);
-			if ('serverStatus' in result && result.serverStatus !== 2) return null;
-			return id;
-		} catch (err) {
-			throw err;
-		}
+	public async create({ name, description, cost, maxCharges }: Omit<Implant, 'id'>) {
+		const [result] = await db
+			.insert(implants)
+			.values({ name, description, cost: cost ?? 0, maxCharges: maxCharges ?? 0 });
+		return result.insertId ?? null;
+	}
+
+	public async edit({ id, name, description, cost, maxCharges }: Implant) {
+		await db
+			.update(implants)
+			.set({ name, description, cost: cost ?? 0, maxCharges: maxCharges ?? 0 })
+			.where(eq(implants.id, id as number));
+		return id;
 	}
 
 	public async delete({ id }: { id: number }) {
-		try {
-			const connection = mysqlconnFn();
-			await connection.execute(
-				`
-                DELETE 
-                FROM Implants 
-                WHERE Id = ?
-            `,
-				[id]
-			);
-		} catch (err) {
-			throw err;
-		}
+		await db.delete(implantCharacterAccess).where(eq(implantCharacterAccess.implantId, id));
+		await db.delete(implants).where(eq(implants.id, id));
 	}
 }
 export const implantRepo = new ImplantRepo();
@@ -146,7 +158,14 @@ export type Implant = {
 	name: string;
 	description: string;
 	cost?: number;
-	prerequisite?: number | null;
+	/**
+	 * Charges a freshly fitted instance of this implant gets, and the ceiling an admin refresh puts
+	 * it back to. `0` means this implant is not activated at all — which is every implant that
+	 * existed before charges did, so the field is optional on the wire and read as 0 when absent.
+	 */
+	maxCharges?: number;
+	characterAccess?: 'all' | 'none' | 'specific';
+	allowedCharacterIds?: number[];
 };
 
 export function isImplants(implant: unknown): implant is Implant {
@@ -159,8 +178,12 @@ export function isImplants(implant: unknown): implant is Implant {
 		typeof implant.description === 'string' &&
 		'id' in implant &&
 		(typeof implant.id === 'number' || implant.id === null) &&
-		(!('prerequisite' in implant) ||
-			(implant as any).prerequisite === null ||
-			typeof (implant as any).prerequisite === 'number')
+		// Optional, so absent is fine — but a present one has to be a count, because it is what a
+		// refresh puts every fitted instance of this implant back to.
+		('maxCharges' in implant === false ||
+			implant.maxCharges == null ||
+			(typeof implant.maxCharges === 'number' &&
+				Number.isInteger(implant.maxCharges) &&
+				implant.maxCharges >= 0))
 	);
 }

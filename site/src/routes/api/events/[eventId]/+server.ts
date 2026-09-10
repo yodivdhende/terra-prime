@@ -1,4 +1,4 @@
-import { eventRepo, isLarpEvent, type LarpEvent } from '$lib/db/event.repo';
+import { eventRepo, isLarpEvent } from '$lib/db/event.repo';
 import { isNumberOrError } from '$lib/request.utils';
 import { ensureSpreadsheetForEvent } from '$lib/server/event-sheet.service';
 import { BadRequest, NotFoundRequest } from '$lib/types/errors';
@@ -21,7 +21,8 @@ export const DELETE: RequestHandler = async ({ cookies, params}) => {
 		await authGuard(getSessionToken(cookies), ['admin']);
 		const { eventId } = params;
 		const numberId = isNumberOrError(eventId);
-        await eventRepo.delete({id: numberId});
+		const deleted = await eventRepo.delete({ id: numberId });
+		if (!deleted) throw new NotFoundRequest();
 		return new Response();
 	});
 };

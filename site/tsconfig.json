@@ -9,8 +9,13 @@
 		"skipLibCheck": true,
 		"sourceMap": true,
 		"strict": true,
-		"moduleResolution": "bundler"
+		"moduleResolution": "bundler",
+		// `realtime/` is run by Node directly, with no bundler to resolve extensionless imports for
+		// it, so the realtime modules import each other by full `.ts` path. Nothing is emitted from
+		// here — Node strips the types at load — so importing a `.ts` path is safe to allow.
+		"allowImportingTsExtensions": true
 	},
-	"include": ["src", "test", "*"],
+	// `realtime` and `db` run outside the SvelteKit build; listing them gets them type-checked.
+	"include": ["src", "test", "realtime", "db", "*"],
 	"exclude": ["src/service-worker"]
 }

@@ -19,6 +19,9 @@
 import type { BroadcastNotify, DeviceCommand, LightCue } from './messages.ts';
 import type { RealtimeFrame } from './stream.ts';
 
+/** A device's broker login. Roles are the registry's role names and decide what it may publish. */
+export type DeviceLogin = { uid: string; password: string; roles: string[] };
+
 /** What a route is allowed to do with the bridge. The implementation lives in `site/realtime/`. */
 export type RealtimeBridge = {
 	/**
@@ -30,6 +33,12 @@ export type RealtimeBridge = {
 	publishDeviceCommand(uid: string, command: DeviceCommand): Promise<void>;
 	publishBroadcastNotify(notify: BroadcastNotify): Promise<void>;
 	publishLightCue(cue: LightCue): Promise<void>;
+	/** Lets this device onto the broker. Safe to repeat: an unchanged login is left connected. */
+	ensureDeviceLogin(login: DeviceLogin): Promise<void>;
+	/** Cuts this device off, dropping its connection if it has one. */
+	removeDeviceLogin(uid: string): Promise<void>;
+	/** Makes the broker's device logins exactly this list. */
+	syncDeviceLogins(logins: DeviceLogin[]): Promise<void>;
 };
 
 const BRIDGE_KEY = Symbol.for('terra-prime.realtime.bridge');

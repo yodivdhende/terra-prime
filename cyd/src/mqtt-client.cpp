@@ -33,8 +33,13 @@
 /** Charge is re-announced per whole bracket, not per percent: a status per point is noise. */
 #define BATTERY_REPORT_STEP 5
 
-/** Retry cadence while the broker is unreachable. Matches the WiFi reconnect interval. */
-#define RECONNECT_INTERVAL_MS 5000
+/**
+ * Retry cadence while the broker is unreachable. A connect attempt blocks the UI until it succeeds
+ * or times out, so a server that is down must cost a brief hitch now and then, not a frozen prop.
+ */
+#define RECONNECT_INTERVAL_MS 15000
+/** The broker is on the same network, so one that has not answered in two seconds is not there. */
+#define CONNECT_TIMEOUT_S 2
 
 /**
  * PubSubClient's default 256-byte buffer truncates silently, and a `cyd.show` carrying data is
@@ -273,7 +278,9 @@ void mqttSetup()
     mqtt.setBufferSize(MQTT_BUFFER_SIZE);
     mqtt.setServer(mqttHost.c_str(), mqttPort);
     mqtt.setCallback(onMessage);
-    connectToBroker();
+    mqtt.setSocketTimeout(CONNECT_TIMEOUT_S);
+    wifiClient.setTimeout(CONNECT_TIMEOUT_S);
+    if (WiFi.status() == WL_CONNECTED) connectToBroker();
 }
 
 void mqttLoop()
@@ -282,8 +289,7 @@ void mqttLoop()
 
     if (mqtt.connected() == false)
     {
-        // Non-blocking: the UI keeps running while the broker is away, and a prop with no network
-        // is still a prop the player can read.
+        // A prop with no network is still a prop the player can read.
         if (millis() - lastReconnectAttemptAt < RECONNECT_INTERVAL_MS) return;
         lastReconnectAttemptAt = millis();
         reportedWifiStrength = -1;

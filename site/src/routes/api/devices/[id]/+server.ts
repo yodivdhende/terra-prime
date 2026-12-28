@@ -1,5 +1,6 @@
 import { deviceRepo, isEditDevice } from '$lib/db/device.repo';
 import { isNumberOrError } from '$lib/request.utils';
+import { followDeviceChange } from '$lib/server/device-card.service';
 import { BadRequest, NotFoundRequest } from '$lib/types/errors';
 import { UserRole } from '$lib/types/roles';
 import { getSessionToken } from '$lib/utils/cookies';
@@ -26,6 +27,7 @@ export const POST: RequestHandler = async ({ cookies, params, request }) => {
 		if (existing == null) throw new NotFoundRequest();
 		const result = await deviceRepo.edit({ ...device, id: deviceId });
 		if (result.ok === false) throw new BadRequest('uid is already registered');
+		await followDeviceChange(existing, await deviceRepo.getWithId(deviceId));
 		return new Response();
 	});
 };
@@ -34,7 +36,10 @@ export const DELETE: RequestHandler = async ({ cookies, params }) => {
 	return handleRequest(async () => {
 		await authGuard(getSessionToken(cookies), [UserRole.admin]);
 		const deviceId = isNumberOrError(params.id);
+		const existing = await deviceRepo.getWithId(deviceId);
 		await deviceRepo.delete(deviceId);
-		return new Response();
+		// Deleting a device is how a lost card is cut off, so say so when the broker still knows it.
+		const loginRemoved = existing == null || (await followDeviceChange(existing, null));
+		return json({ loginRemoved });
 	});
 };

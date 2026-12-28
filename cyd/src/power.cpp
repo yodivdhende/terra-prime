@@ -198,10 +198,11 @@ static void enterPowerSave()
     Serial.flush();
 
     const bool wasConnected = WiFi.status() == WL_CONNECTED;
-    if (wasConnected)
+    if (WiFi.getMode() != WIFI_OFF)
     {
         // The radio cannot stay associated through light sleep, so drop the link deliberately
-        // rather than waking up to a half-dead connection.
+        // rather than waking up to a half-dead connection. One that is still searching goes off
+        // too; `wifiLoop()` picks that up again.
         WiFi.disconnect(true);
         WiFi.mode(WIFI_OFF);
     }
@@ -219,7 +220,7 @@ static void enterPowerSave()
 
     if (wasConnected)
     {
-        // The WebSocket client reconnects on its own once the radio is back up.
+        // The MQTT client reconnects on its own once the radio is back up.
         reconnectWifi(POWER_SAVE_WIFI_TIMEOUT_MS);
     }
 }

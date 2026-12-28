@@ -17,6 +17,7 @@
 
 import mqtt from 'mqtt';
 import type { MqttClient } from 'mqtt';
+import { BrokerLogins } from './broker-logins.ts';
 import {
 	parseDeviceStatus,
 	parseEventPayload,
@@ -25,7 +26,11 @@ import {
 	type EventPayloads,
 	type LightCue
 } from '../src/lib/realtime/messages.ts';
-import { setRealtimeBridge, type RealtimeBridge } from '../src/lib/realtime/registry.ts';
+import {
+	setRealtimeBridge,
+	type DeviceLogin,
+	type RealtimeBridge
+} from '../src/lib/realtime/registry.ts';
 import type { RealtimeDevice, RealtimeEvent, RealtimeFrame } from '../src/lib/realtime/stream.ts';
 import {
 	BROADCAST_NOTIFY_TOPIC,
@@ -74,6 +79,7 @@ export function bridgeConfigFromEnv(env: NodeJS.ProcessEnv): BridgeConfig {
 
 export class MqttBridge implements RealtimeBridge {
 	private client: MqttClient | null = null;
+	private logins: BrokerLogins | null = null;
 	private brokerConnected = false;
 	private readonly devices = new Map<string, RealtimeDevice>();
 	private readonly events: RealtimeEvent[] = [];
@@ -112,6 +118,8 @@ export class MqttBridge implements RealtimeBridge {
 			reconnectPeriod: 5000
 		});
 		this.client = client;
+		const logins = new BrokerLogins(client);
+		this.logins = logins;
 
 		client.on('connect', () => {
 			this.brokerConnected = true;
@@ -119,18 +127,26 @@ export class MqttBridge implements RealtimeBridge {
 			client.subscribe([DEVICE_STATUS_WILDCARD, EVENT_WILDCARD], { qos: 1 }, (error) => {
 				if (error != null) console.error('[realtime] subscribe failed', error);
 			});
+			logins
+				.start()
+				.catch((error: unknown) => console.error('[realtime] cannot manage logins', error));
 			this.broadcast({ type: 'broker', connected: true });
 		});
 
 		client.on('close', () => {
 			if (this.brokerConnected === false) return;
 			this.brokerConnected = false;
+			logins.abort();
 			console.warn('[realtime] broker connection closed');
 			this.broadcast({ type: 'broker', connected: false });
 		});
 
 		client.on('error', (error) => console.error('[realtime] broker error', error));
-		client.on('message', (topic, payload) => this.handleMessage(topic, payload.toString()));
+		client.on('message', (topic, payload) => {
+			const raw = payload.toString();
+			if (logins.handleMessage(topic, raw)) return;
+			this.handleMessage(topic, raw);
+		});
 	}
 
 	public async stop(): Promise<void> {
@@ -138,6 +154,7 @@ export class MqttBridge implements RealtimeBridge {
 		this.portDwellTimers.clear();
 		await this.client?.endAsync();
 		this.client = null;
+		this.logins = null;
 	}
 
 	public subscribe(listener: (frame: RealtimeFrame) => void): () => void {
@@ -164,6 +181,25 @@ export class MqttBridge implements RealtimeBridge {
 
 	public async publishLightCue(cue: LightCue): Promise<void> {
 		await this.publish(LIGHT_CUE_TOPIC, cue);
+	}
+
+	public async ensureDeviceLogin(login: DeviceLogin): Promise<void> {
+		await this.requireLogins().ensure(login);
+	}
+
+	public async removeDeviceLogin(uid: string): Promise<void> {
+		await this.requireLogins().remove(uid);
+	}
+
+	public async syncDeviceLogins(logins: DeviceLogin[]): Promise<void> {
+		await this.requireLogins().sync(logins);
+	}
+
+	private requireLogins(): BrokerLogins {
+		if (this.logins == null || this.brokerConnected === false) {
+			throw new Error('not connected to the broker');
+		}
+		return this.logins;
 	}
 
 	/**

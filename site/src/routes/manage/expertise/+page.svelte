@@ -5,6 +5,7 @@
 	import DataTable from '$lib/components/data-table.svelte';
 	import type { Expertise, ExpertiseGroup } from '$lib/db/expertise.repo';
 	import { buildIconPack, ICON_SIZE } from '$lib/utils/icon-export';
+	import { downloadFile } from '$lib/utils/download';
 	import { rasterizeSvgAlpha } from '$lib/utils/rasterize-svg';
 
 	let { data }: PageProps = $props();
@@ -30,12 +31,7 @@
 				{ expertise: withIds(expertise), groups: withIds(groups) },
 				rasterizeSvgAlpha
 			);
-			const url = URL.createObjectURL(new Blob([pack.zip], { type: 'application/zip' }));
-			const link = document.createElement('a');
-			link.href = url;
-			link.download = 'aguesguard-icons.zip';
-			link.click();
-			URL.revokeObjectURL(url);
+			downloadFile(pack.zip, 'aguesguard-icons.zip', 'application/zip');
 
 			const missing = pack.skipped.expertise.length + pack.skipped.groups.length;
 			exportNote =

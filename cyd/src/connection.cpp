@@ -1,4 +1,3 @@
-#include <wifi.h>
 #include <WiFi.h>
 #include <globals.h>
 #include <log.h>
@@ -11,18 +10,34 @@
 static const int rssiForLevel[] = {-85, -75, -65, -55};
 static const int strengthLevels = sizeof(rssiForLevel) / sizeof(rssiForLevel[0]);
 
-bool connectToWifi()
+/** How long the background retry leaves an attempt alone before starting another. */
+#define WIFI_RETRY_INTERVAL_MS 30000UL
+
+static uint32_t lastAttemptAt = 0;
+
+bool connectToWifi(uint32_t timeoutMs)
 {
-  WiFi.begin(wifi_ssid, wifi_password);
   logWhite("connecting to: %s",wifi_ssid.c_str());
-  while (WiFi.status() != WL_CONNECTED)
+  const bool connected = reconnectWifi(timeoutMs);
+  lastAttemptAt = millis();
+  if (connected == false)
   {
-    logWhite(".");
-    delay(1000);
+    logRed("No WiFi - continuing offline");
+    return false;
   }
-  tft.print("\n");
   logGreen("connected with Ip: %s", String(WiFi.localIP()).c_str());
   return true;
+}
+
+void wifiLoop()
+{
+  if (WiFi.status() == WL_CONNECTED || wifi_ssid.length() == 0) return;
+  if (millis() - lastAttemptAt < WIFI_RETRY_INTERVAL_MS) return;
+  lastAttemptAt = millis();
+  // Returns at once; the radio associates in the background while the UI keeps running.
+  Serial.println("wifi: retrying in the background");
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(wifi_ssid, wifi_password);
 }
 
 bool reconnectWifi(uint32_t timeoutMs)

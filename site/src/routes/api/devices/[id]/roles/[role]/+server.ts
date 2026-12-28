@@ -1,6 +1,7 @@
 import { deviceRepo, parseDeviceRole } from '$lib/db/device.repo';
-import { isDeviceRoleName, type DeviceRoleName } from '$lib/types/device';
+import { isDeviceRoleName, type Device, type DeviceRoleName } from '$lib/types/device';
 import { isNumberOrError } from '$lib/request.utils';
+import { followDeviceChange } from '$lib/server/device-card.service';
 import { BadRequest, NotFoundRequest } from '$lib/types/errors';
 import { UserRole } from '$lib/types/roles';
 import { getSessionToken } from '$lib/utils/cookies';
@@ -34,7 +35,7 @@ export const POST: RequestHandler = async ({ cookies, params, request }) => {
 			if (result.reason === 'port-is-self') throw new BadRequest('a game cannot watch itself');
 			throw new BadRequest('device is not a port');
 		}
-		return json(await deviceRepo.getWithId(deviceId));
+		return json(await updated(deviceId));
 	});
 };
 
@@ -47,9 +48,16 @@ export const DELETE: RequestHandler = async ({ cookies, params }) => {
 		if (device == null) throw new NotFoundRequest();
 		const result = await deviceRepo.detachRole(deviceId, role);
 		if (result.ok === false) throw new BadRequest('a game is still watching this port');
-		return json(await deviceRepo.getWithId(deviceId));
+		return json(await updated(deviceId));
 	});
 };
+
+/** The device as it now is. Its roles decide what its broker login may publish. */
+async function updated(deviceId: number): Promise<Device | null> {
+	const device = await deviceRepo.getWithId(deviceId);
+	if (device != null) await followDeviceChange(device, device);
+	return device;
+}
 
 function readRoleName(param: string | undefined): DeviceRoleName {
 	if (isDeviceRoleName(param) === false) throw new NotFoundRequest('unknown device role');

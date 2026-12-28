@@ -46,14 +46,16 @@ All commands run from the `cyd/` directory. Config: `platformio.ini`.
 **Boot sequence** (`src/main.cpp`):
 1. `screenSetup()` — init TFT + touch SPI
 2. `powerSetup()` — init I2C and the INA219 battery sense IC
-3. `setupSD()` — read `/config.json` from SD into globals *(commented out)*
-4. `connectToWifi()` *(commented out)*
-5. `fetchCharacter()` — GET `{apiUrl}my/character`, authenticated as this device *(commented out)*
-6. `mqttSetup()` — connect to the broker from `config.json`'s `mqtt` block, register the last will, publish a retained status *(commented out)*
+3. `setupSD()` — read `/config.json` from SD into globals. Repeats behind "Insert player card" until a card is usable
+4. `connectToWifi()` — gives up after 15 s and carries on offline
+5. `fetchCharacter()` — GET `{apiUrl}my/character`, authenticated as this device, or the stored copy. Repeats only when there is neither
+6. `mqttSetup()` — connect to the broker from `config.json`'s `mqtt` block, register the last will, publish a retained status
 7. `uiSetup()` — init LVGL, register callbacks, call `ui_init()`
 
-**Main loop** runs five handlers:
+**Main loop** runs seven handlers:
 - `uiLoop()` — `lv_timer_handler()` every 5 ms
+- `wifiLoop()` — retries the network in the background when it is gone
+- `characterLoop()` — swaps a character loaded from the card for the live one once the network is back
 - `mqttLoop()` — pumps the MQTT client, reconnects when the link drops, re-announces status when the WiFi bars or the charge change bracket
 - `uiNotifyLoop()` — takes the `cyd.notify` banner down when its time is up
 - `uartSerialLoop()` — reads newline-delimited UIDs off the serial line, calls `publishPortConnected()`
@@ -72,7 +74,9 @@ All commands run from the `cyd/` directory. Config: `platformio.ini`.
 
 Command routing (`src/mqtt-client.cpp`): an incoming `{ "kind": "cyd.show", "screen": "loading|loot|virus" }` calls the corresponding `Ui*Setup()`; `{ "kind": "cyd.notify", "message": "..." }` raises the banner without changing screens. The topic tree is defined in `site/src/lib/realtime/topics.ts` — it is the API between every prop and the server, and these strings are flashed into hardware, so it is not cheap to change.
 
-**Current dev state:** Network init is **commented out** in `main.cpp`. The device boots directly into LVGL for UI development without SD or WiFi.
+**The card is the player.** Everything that makes a unit a particular player's handheld is on the SD
+card and nothing is stored in the CYD, so a card moved to another CYD is that player's again after a
+boot. Keep it that way: do not put per-player state in NVS or flash. Swap cards with the power off.
 
 ---
 
@@ -88,10 +92,10 @@ Command routing (`src/mqtt-client.cpp`): an incoming `{ "kind": "cyd.show", "scr
 | `src/ui-notify.h/cpp` | `uiNotifyShow()` — the `cyd.notify` banner, drawn on LVGL's top layer so it survives a screen change |
 | `src/api.h/cpp` | `apiGet()` — every REST read: device credentials on the way out, SD fallback on failure |
 | `src/cache.h/cpp` | `cacheRead()` / `cacheWrite()` — the stored copy of each `api/my` answer |
-| `src/character.h/cpp` | `Character` struct, `fetchCharacter()` |
+| `src/character.h/cpp` | `Character` struct, `fetchCharacter()`, `characterLoop()` |
 | `src/sd-reader.h/cpp` | `setupSD()` + `readConfig()` — parses `/config.json` into globals |
 | `src/uart-interface.h/cpp` | `uartSerialLoop()` — reads the docked board's UID off the serial line |
-| `src/connection.h/cpp` | `connectToWifi()`, `reconnectWifi()`, `wifiRssi()` / `wifiStrengthLevel()` |
+| `src/connection.h/cpp` | `connectToWifi()`, `wifiLoop()`, `reconnectWifi()`, `wifiRssi()` / `wifiStrengthLevel()` |
 | `src/power.h/cpp` | INA219 battery read, charge curve, idle → light sleep, wake on touch |
 | `src/ui-status-bar.h/cpp` | `uiStatusBarInit()` — battery and WiFi icons in every screen's header |
 | `src/log.h/cpp` | `logWhite/logGreen/logRed()` — color output to Serial + TFT |
@@ -198,7 +202,8 @@ character it is showing. Register the UID and attach the role under `manage/devi
 
 `mqtt.username` defaults to `deviceUid` when omitted — that is what the broker's ACL is written
 against. The password is this prop's own: credentials are per device, because props get handed to
-players. Issue them with `pnpm mqtt:credentials` in `site/`; see `docs/MQTT_SETUP.md`.
+players. The whole file is written by **create player cards** on the site's event page; see
+`docs/MQTT_SETUP.md`.
 
 `sessionToken` is now only a REST fallback. `apiGet()` sends it as a
 cookie, which keeps a device that is not in the registry yet working against `/api/my/**`; the
@@ -208,7 +213,8 @@ server prefers the device UID when both arrive.
 
 The device cannot draw the site's expertise SVGs — LVGL has no SVG renderer — so they are
 rasterized once on the site and copied to the card. In `manage/expertise`, **icon pack for
-AguesGuard** downloads a zip that unpacks onto the card root:
+AguesGuard** downloads a zip that unpacks onto the card root. Player cards already include it, so this
+is only for refreshing the icons on an existing card:
 
 ```
 icons/expertise/<expertise id>.bin
@@ -248,15 +254,12 @@ The cache is disposable. Deleting `/cache` costs one round trip per screen.
 
 ## Gotchas
 
-- **Network init is commented out.** Uncomment the four blocks in `setup()` (`src/main.cpp`) to enable full runtime. The device will hang on boot if SD is missing or WiFi is unreachable.
+- **Touch and the SD card share the VSPI peripheral** on different pins, and it listens to one data-in pin at a time. `readTouch()` in `src/ui-implementation.cpp` borrows it per reading and hands it back; without that, touch goes dead the moment the card mounts.
 - **`src/ui/` is generated code.** Manual edits are overwritten on the next SquareLine Studio export.
 - **SquareLine Studio export path** may be set to an absolute Windows path. Update it in SquareLine preferences when exporting from a different machine.
 - **TFT rotation:** `screenSetup()` sets rotation 0 (portrait); `uiSetup()` overrides to rotation 1 (landscape) for LVGL. Don't change the `uiSetup()` rotation without also updating LVGL display dimensions.
 - **UART undock is commented out.** `publishPortDisconnected(uid)` is never called, so a prop that walks away from a Port never says so — the dwell that opens the Port is only cancelled by the device going offline.
-- **`connectToWifi()` blocks indefinitely** — no timeout if the network is unreachable. `reconnectWifi(timeoutMs)` is the bounded one, used after a wake.
-- **`setupSD()` mounts at 80 MHz**, which is past the SPI-mode SD ceiling of 40 MHz. It predates
-  the offline cache, which depends on the card mounting, so it is worth checking on hardware — if
-  the card is unreliable, this is the first thing to lower.
+- **A connect attempt blocks the UI.** `mqttLoop()` and `characterLoop()` both stall while a server that is down times out, so their timeouts are short and their retries far apart. `wifiLoop()` does not block.
 - **The device sleeps after 2 minutes idle.** It wakes on touch, but a bench board with nothing touching it will go dark — call `powerSaveSetIdleTimeout(0)` while developing.
 - **Light sleep drops the WiFi link on purpose.** The radio cannot stay associated through it; `powerLoop()` re-associates on wake, so anything holding a socket must tolerate a reconnect.
 - **Battery readings need the INA219 on the *raw* cell terminals.** Metering the shield's boosted 5V output would read a flat 5V until the converter gave up.

@@ -1,17 +1,22 @@
 #!/bin/sh
-# Build mosquitto's password and ACL files from the environment, then hand over to the broker.
+# Prepare mosquitto's dynamic-security state, then hand over to the broker.
 #
-# Everything here exists because props are physically handed to players. A prop that walks out of
-# the room in someone's pocket is a credential in someone's pocket, so each device gets its own
-# username and password, and an ACL that lets it speak for itself and nothing else. A shared
-# broker login would make one lost handheld enough to drive every screen in the building.
+# Every login lives in one JSON file on the data volume. The site bridge is its administrator: it
+# adds and revokes device logins over MQTT while the broker runs (`site/realtime/broker-logins.ts`),
+# which is what lets a freshly made player card connect without anyone touching this service.
+#
+# The bridge and the light rig are the two logins that come from the environment instead. They are
+# rewritten on every start, so changing a password here only takes a restart; device logins already
+# in the file are carried over untouched. Set MQTT_DYNSEC_RESET=1 to drop those too, then press
+# "sync broker logins" on `manage/devices` to put them back.
 set -eu
 
 MQTT_PORT="${MQTT_PORT:-${PORT:-1883}}"
 
 CONFIG_DIR=/mosquitto/config
-PASSWD_FILE="$CONFIG_DIR/passwd"
-ACL_FILE="$CONFIG_DIR/acl"
+DATA_DIR=/mosquitto/data
+STATE_FILE="$DATA_DIR/dynamic-security.json"
+WORK_DIR="$(mktemp -d)"
 
 require() {
 	# shellcheck disable=SC2016
@@ -25,96 +30,58 @@ require() {
 require MQTT_BRIDGE_USERNAME
 require MQTT_BRIDGE_PASSWORD
 
-: > "$PASSWD_FILE"
-: > "$ACL_FILE"
-chmod 600 "$PASSWD_FILE" "$ACL_FILE"
-
-add_user() {
-	mosquitto_passwd -b "$PASSWD_FILE" "$1" "$2"
-}
+# `dynsec init` is the only offline way to get a password hashed in the plugin's own format. It
+# also writes the `admin` role, which covers `$CONTROL` and reading everything, but not publishing.
+mosquitto_ctrl dynsec init "$WORK_DIR/bridge.json" "$MQTT_BRIDGE_USERNAME" "$MQTT_BRIDGE_PASSWORD" >/dev/null
 
 # The site bridge. The only principal allowed to address a device or fire a cue: every command in
 # the system is published by the server, on behalf of the control room or a server-side rule.
-add_user "$MQTT_BRIDGE_USERNAME" "$MQTT_BRIDGE_PASSWORD"
-cat >> "$ACL_FILE" <<EOF
-user $MQTT_BRIDGE_USERNAME
-topic read tp/event/#
-topic read tp/device/+/status
-topic write tp/device/+/cmd
-topic write tp/cue/light
-topic write tp/broadcast/notify
-
-EOF
+jq '
+	.clients[0].textName = "site bridge"
+	| .clients[0].roles += [{ rolename: "tp-bridge" }]
+	| .roles += [{
+		rolename: "tp-bridge",
+		acls: ["tp/device/+/cmd", "tp/cue/light", "tp/broadcast/notify"]
+			| map({ acltype: "publishClientSend", topic: ., allow: true })
+	}]
+' "$WORK_DIR/bridge.json" > "$WORK_DIR/base.json"
 
 # The light rig: one subscription, nothing else. It needs to understand no part of this system
 # beyond the cue payload, and the ACL is what keeps it that way.
 if [ -n "${MQTT_LIGHT_USERNAME:-}" ]; then
 	require MQTT_LIGHT_PASSWORD
-	add_user "$MQTT_LIGHT_USERNAME" "$MQTT_LIGHT_PASSWORD"
-	cat >> "$ACL_FILE" <<EOF
-user $MQTT_LIGHT_USERNAME
-topic read tp/cue/light
-
-EOF
+	mosquitto_ctrl dynsec init "$WORK_DIR/light.json" "$MQTT_LIGHT_USERNAME" "$MQTT_LIGHT_PASSWORD" >/dev/null
+	jq --slurpfile light "$WORK_DIR/light.json" '
+		.clients += [$light[0].clients[0] | .textName = "light rig" | .roles = [{ rolename: "tp-light" }]]
+		| .roles += [{
+			rolename: "tp-light",
+			acls: [{ acltype: "subscribeLiteral", topic: "tp/cue/light", allow: true }]
+		}]
+	' "$WORK_DIR/base.json" > "$WORK_DIR/with-light.json"
+	mv "$WORK_DIR/with-light.json" "$WORK_DIR/base.json"
 fi
 
-# Per-device credentials, as `[{"uid":"agues-01","password":"...","roles":["aguesguard"]}]`.
-# Generate it with `pnpm mqtt:credentials` in `site/`, which reads the device registry so the
-# roles here match what the device actually is.
-if [ -n "${MQTT_DEVICE_CREDENTIALS:-}" ]; then
-	echo "$MQTT_DEVICE_CREDENTIALS" | jq -r '.[] | [.uid, .password, ((.roles // []) | join(","))] | @tsv' |
-		while IFS="$(printf '\t')" read -r uid password roles; do
-			if [ -z "$uid" ] || [ -z "$password" ]; then
-				echo "mqtt: skipping a credential entry with no uid or password" >&2
-				continue
-			fi
-			add_user "$uid" "$password"
-
-			# Its own subtree, and the one broadcast every prop listens on. Note `read` on its own
-			# command topic and `write` on its own status topic: a device may never publish a command,
-			# so a compromised prop cannot drive its neighbours.
-			cat >> "$ACL_FILE" <<EOF
-user $uid
-topic write tp/device/$uid/status
-topic read tp/device/$uid/cmd
-topic read tp/broadcast/notify
-EOF
-
-			# Event topics follow the device's role, because that is what the hardware can actually
-			# witness. The handheld is the networked prop in a docking: it reads the Port's UID over
-			# UART and reports the pairing, so `port/*` belongs to the AguesGuard, not to the Port.
-			for role in $(echo "$roles" | tr ',' ' '); do
-				case "$role" in
-				aguesguard)
-					cat >> "$ACL_FILE" <<EOF
-topic write tp/event/port/connected
-topic write tp/event/port/disconnected
-topic write tp/event/printer/connected
-topic write tp/event/print/taken
-EOF
-					;;
-				game)
-					echo "topic write tp/event/game/won" >> "$ACL_FILE"
-					;;
-				light)
-					echo "topic read tp/cue/light" >> "$ACL_FILE"
-					;;
-				port | printer)
-					# Standardised boards that carry a UID and no network of their own. They hold a
-					# role in the registry but never connect to the broker; if one ever does, it
-					# starts with no event permissions rather than inheriting someone else's.
-					;;
-				esac
-			done
-			echo "" >> "$ACL_FILE"
-		done
+# Carry over what the bridge put there: a device's role is `device:<uid>` and is its login's only
+# role. Anything else in the old file came from this script and was just rebuilt.
+if [ -s "$STATE_FILE" ] && [ "${MQTT_DYNSEC_RESET:-0}" != "1" ]; then
+	jq --slurpfile old "$STATE_FILE" '
+		def is_device: startswith("device:");
+		.clients += [$old[0].clients[]? | select(any(.roles[]?; .rolename | is_device))]
+		| .roles += [$old[0].roles[]? | select(.rolename | is_device)]
+	' "$WORK_DIR/base.json" > "$WORK_DIR/state.json"
+else
+	mv "$WORK_DIR/base.json" "$WORK_DIR/state.json"
 fi
+
+cp "$WORK_DIR/state.json" "$STATE_FILE"
+rm -r "$WORK_DIR"
 
 sed "s/__MQTT_PORT__/$MQTT_PORT/" "$CONFIG_DIR/mosquitto.conf.template" > "$CONFIG_DIR/mosquitto.conf"
 
-# The broker drops to the `mosquitto` user before it opens these, so a root-owned 0600 file stops
-# it from starting. Done last, because `mosquitto_passwd` rewrites the file as whoever runs it.
-chown mosquitto:mosquitto "$PASSWD_FILE" "$ACL_FILE"
+# The broker drops to the `mosquitto` user, and the plugin rewrites the file whenever a login
+# changes, so that user has to own it.
+chown -R mosquitto:mosquitto "$DATA_DIR"
+chmod 600 "$STATE_FILE"
 
-echo "mqtt: listening on $MQTT_PORT with $(grep -c '^user ' "$ACL_FILE") principals"
+echo "mqtt: listening on $MQTT_PORT with $(jq '.clients | length' "$STATE_FILE") logins"
 exec mosquitto -c "$CONFIG_DIR/mosquitto.conf"

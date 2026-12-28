@@ -2,7 +2,7 @@ import adapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig, type Plugin } from 'vite';
-import { MqttBridge, bridgeConfigFromEnv } from './realtime/bridge';
+import { MqttBridge, bridgeConfigFromEnv } from './realtime/bridge.ts';
 
 /**
  * In production the MQTT bridge is started by `realtime/index.ts`, which `vite dev` does not run —

@@ -10,6 +10,14 @@
 	import type { PageProps } from './$types';
 	import type { LarpEvent } from '$lib/db/event.repo';
 	import { TOAST_MANAGER } from '$lib/managers/toast-manager.svelte';
+	import { HardDriveDownload } from '@lucide/svelte';
+	import type { Expertise, ExpertiseGroup } from '$lib/db/expertise.repo';
+	import type { EventCards } from '$lib/types/device-card';
+	import { cardEntries, fileSafe } from '$lib/utils/card-export';
+	import { downloadFile } from '$lib/utils/download';
+	import { buildIconEntries } from '$lib/utils/icon-export';
+	import { rasterizeSvgAlpha } from '$lib/utils/rasterize-svg';
+	import { createZip } from '$lib/utils/zip';
 
 	/** A row of `GET /api/characters/versions`; kept local so no server module is imported here. */
 	type SelectableCharacterVersion = {
@@ -56,6 +64,64 @@
 		};
 		event = result;
 	});
+
+	let buildingCards = $state(false);
+	let cardNote = $state('');
+
+	async function getJson<T>(path: string): Promise<T> {
+		const response = await fetch(path);
+		if (response.ok === false) throw new Error(`could not load ${path}`);
+		return response.json();
+	}
+
+	/**
+	 * Downloads SD card contents for every player, or for one. Asking again gives the same card, so
+	 * this is also how a broken one is replaced. The archive is built in this tab because turning
+	 * the icons into the device's format needs a canvas.
+	 */
+	async function downloadCards(userId?: number) {
+		if (event?.id == null) return;
+		buildingCards = true;
+		cardNote = '';
+		try {
+			const response = await fetch(`/api/events/${event.id}/cards`, {
+				method: 'post',
+				body: JSON.stringify(userId == null ? {} : { userIds: [userId] }),
+				headers: { 'content-type': 'application/json' }
+			});
+			if (response.ok === false) {
+				const body = await response.json().catch(() => null);
+				throw new Error(body?.message ?? 'could not create the cards');
+			}
+			const { cards, skipped }: EventCards = await response.json();
+			if (cards.length > 0) {
+				const [expertise, groups] = await Promise.all([
+					getJson<Expertise[]>('/api/expertise'),
+					getJson<ExpertiseGroup[]>('/api/expertise/groups')
+				]);
+				const withIds = (items: (Expertise | ExpertiseGroup)[]) =>
+					items.flatMap((item) => (item.id == null ? [] : [{ id: item.id, icon: item.icon }]));
+				const icons = await buildIconEntries(
+					{ expertise: withIds(expertise), groups: withIds(groups) },
+					rasterizeSvgAlpha
+				);
+				const label = userId == null ? (event.name ?? '') : cards[0].playerName;
+				downloadFile(
+					createZip(cardEntries(cards, icons.entries)),
+					`${fileSafe(`player cards ${label}`)}.zip`,
+					'application/zip'
+				);
+			}
+			cardNote = [
+				`${cards.length} ${cards.length === 1 ? 'card' : 'cards'} created`,
+				...skipped.map(({ playerName, reason }) => `${playerName} skipped: ${reason}`)
+			].join(' - ');
+		} catch (err) {
+			TOAST_MANAGER.error(err instanceof Error ? err.message : 'Something went wrong');
+		} finally {
+			buildingCards = false;
+		}
+	}
 
 	async function save() {
 		const eventToSave = $state.snapshot(event);
@@ -415,6 +481,15 @@
 			{/if}
 		{/if}
 		<h2>Players</h2>
+		<div class="cards">
+			<button class="btn" onclick={() => downloadCards()} disabled={buildingCards}>
+				<HardDriveDownload size={16} />
+				{buildingCards ? 'building...' : 'create player cards'}
+			</button>
+			{#if cardNote !== ''}
+				<p class="status">{cardNote}</p>
+			{/if}
+		</div>
 		{#if event?.id != null}
 			<button class="btn add" onclick={addDraft} aria-label="Add participant">
 				<CirclePlus />
@@ -487,6 +562,13 @@
 								{/if}
 							</td>
 							<td>
+								<button
+									class="btn"
+									onclick={() => downloadCards(character.ownerId)}
+									disabled={buildingCards}
+								>
+									download card
+								</button>
 								<button
 									class="btn btn-danger"
 									onclick={() =>
@@ -685,6 +767,12 @@
 		flex-direction: column;
 		gap: 12px;
 		margin-top: 12px;
+	}
+
+	.cards {
+		display: flex;
+		align-items: center;
+		gap: 12px;
 	}
 
 	table {

@@ -16,8 +16,7 @@
 		"start": "node ./build/index.js",
 		"start:realtime": "node ./realtime/index.ts",
 		"migrate": "tsx db/migrate.ts",
-		"seed": "tsx db/seed.ts",
-		"mqtt:credentials": "tsx db/mqtt-credentials.ts"
+		"seed": "tsx db/seed.ts"
 	},
 	"devDependencies": {
 		"@eslint/compat": "^1.4.1",

@@ -21,9 +21,18 @@ bool isSdReady() {
   return sdReady;
 }
 
-bool setupSD() {
+/**
+ * 20 MHz, inside what every card supports. Cards move between units, so what matters is that any
+ * card mounts in any CYD; the config, the icons and the cache are all small.
+ */
+#define SD_CLOCK_HZ 20000000
 
-  if (!SD.begin(SS, sdSpi, 80000000)) {
+/** Safe to call again after a failure: boot retries it until a usable card is in the slot. */
+bool setupSD() {
+  sdReady = false;
+  SD.end();
+
+  if (!SD.begin(SS, sdSpi, SD_CLOCK_HZ)) {
     logRed("Card Mount Failed");
     return false;
   }
@@ -80,12 +89,13 @@ bool readConfig(fs::FS &fs) {
 
   // No `characterId`: which character this device shows is the server's answer, read from the
   // `aguesguard` role of the device registered under `deviceUid`.
-  String deviceUidString = configObject["deviceUid"];
-  String sessionTokenString= configObject["sessionToken"];
-  String ssid = configObject["wifi"]["ssid"];
-  String password = configObject["wifi"]["password"];
-  String baseUrl = configObject["domain"];
-  String apiUrl= configObject["apiUrl"];
+  // `| ""` matters: a missing key read straight into a String becomes the text "null".
+  String deviceUidString = configObject["deviceUid"] | "";
+  String sessionTokenString = configObject["sessionToken"] | "";
+  String ssid = configObject["wifi"]["ssid"] | "";
+  String password = configObject["wifi"]["password"] | "";
+  String baseUrl = configObject["domain"] | "";
+  String apiUrl = configObject["apiUrl"] | "";
   wifi_ssid = ssid;
   wifi_password = password;
   api_url = apiUrl;
@@ -93,9 +103,8 @@ bool readConfig(fs::FS &fs) {
   deviceUid = deviceUidString;
   sessionToken = sessionTokenString;
 
-  // The broker credential is this device's own — see `pnpm mqtt:credentials` in `site/`, which
-  // prints the block to paste here alongside the broker's own copy. `username` defaults to the
-  // device UID because that is what the broker's ACL is written against.
+  // The broker credential is this card's own, written by "create player cards" on the site.
+  // `username` defaults to the device UID because that is what the broker's login is called.
   String mqttHostString = configObject["mqtt"]["host"] | "";
   String mqttUsernameString = configObject["mqtt"]["username"] | "";
   String mqttPasswordString = configObject["mqtt"]["password"] | "";
@@ -105,7 +114,12 @@ bool readConfig(fs::FS &fs) {
   mqttPassword = mqttPasswordString;
 
   if (deviceUid.length() == 0) {
-    logRed("No deviceUid in config.json - the API will not know which character this is");
+    logRed("No deviceUid in config.json");
+    return false;
+  }
+  if (wifi_ssid.length() == 0 || api_url.length() == 0) {
+    logRed("No wifi.ssid or apiUrl in config.json");
+    return false;
   }
   if (mqttHost.length() == 0) {
     logRed("No mqtt.host in config.json - this device will not reach the broker");

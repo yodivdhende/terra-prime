@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { eq, inArray } from 'drizzle-orm';
 import { DEVICE_ROLE_NAMES } from '$lib/types/device';
 import type {
@@ -139,6 +140,48 @@ class DeviceRepo {
 					.onDuplicateKeyUpdate({ set: { endpoint: role.endpoint, fixture: role.fixture } });
 				return { ok: true };
 		}
+	}
+
+	/**
+	 * The player's card, bound to this character version. A player keeps one card across events, so
+	 * an existing one is re-bound rather than replaced: its UID, and with it everything written on
+	 * the SD card, stays the same.
+	 *
+	 * The UID is random because the API takes it as proof of identity — see `my-character.service.ts`.
+	 */
+	public async ensurePlayerCard({
+		playerId,
+		playerName,
+		characterVersionId
+	}: {
+		playerId: number;
+		playerName: string;
+		characterVersionId: number;
+	}): Promise<Device> {
+		const deviceId = await db.transaction(async (tx) => {
+			const [existing] = await tx
+				.select({ deviceId: deviceAguesGuard.deviceId })
+				.from(deviceAguesGuard)
+				.where(eq(deviceAguesGuard.playerId, playerId));
+			if (existing != null) {
+				await tx
+					.update(deviceAguesGuard)
+					.set({ characterVersionId })
+					.where(eq(deviceAguesGuard.deviceId, existing.deviceId));
+				return existing.deviceId;
+			}
+			const [created] = await tx.insert(devices).values({
+				name: `Player card - ${playerName}`.slice(0, 255),
+				uid: `ag-${randomBytes(6).toString('hex')}`
+			});
+			await tx
+				.insert(deviceAguesGuard)
+				.values({ deviceId: created.insertId, characterVersionId, playerId });
+			return created.insertId;
+		});
+		const card = await this.getWithId(deviceId);
+		if (card == null) throw new Error(`player card ${deviceId} disappeared while being created`);
+		return card;
 	}
 
 	/** Detaching a role a device does not hold is a no-op, not an error. */

@@ -1,204 +1,165 @@
-# MQTT Setup
+# Local server, broker and player cards
 
-How the broker is deployed, who is allowed to say what on it, and what has to be on a device's SD
-card before it can join.
+How to get the stack running on the venue's network, and how a player's SD card is made, replaced
+and revoked.
 
 The transport itself — the topic tree, the payloads, the bridge — is described in
-[`CYD_DESIGN.md`](./CYD_DESIGN.md) §3. This document is the operational half: the Railway service,
-the credentials, and the order to do things in.
+[`CYD_DESIGN.md`](./CYD_DESIGN.md) §3.
 
 ---
 
-## What runs where
+## The idea
 
-| Piece | Where | Talks to |
-|---|---|---|
-| Broker (Mosquitto) | Railway service, built from `mqtt/Dockerfile` | everything below |
-| Site bridge | inside the `site` service, started by `realtime/index.ts` | broker, over Railway's private network |
-| Dashboard | a browser on `manage/devices` | the **site**, over SSE — never the broker |
-| Props (AguesGuard, Game, light rig) | the room | broker, over Railway's TCP proxy |
+**The SD card is the player; the CYD is interchangeable.** WiFi, server address, identity,
+credentials, icons and the offline cache are all on the card, and nothing is stored in the CYD.
 
-The dashboard not connecting to the broker is the reason this setup has no HTTP auth backend, no
-WebSocket listener and no ticket-minting endpoint: the only principals are the bridge, the light
-rig, and the props, and a password file covers all of them.
+- A CYD fails: power it off, move the card to another CYD, power that on.
+- A card fails: download that player's card again and write it to a new SD card.
 
----
+Everything runs on one server on the local network through `compose.yml`. No internet needed.
 
-## 1. Create the broker service
-
-1. In the Railway project, **+ New** → **GitHub Repo** → this repository.
-2. **Settings** → **Source** → **Root Directory**: leave it at the repository root. `mqtt/railway.toml`
-   points the builder at `mqtt/Dockerfile`.
-3. **Settings** → **Config-as-code**: `mqtt/railway.toml`.
-
-### Volume
-
-**+ New** → **Volume**, mounted at **`/mosquitto/data`**.
-
-Without it the broker forgets its retained messages on every redeploy, and every prop in the
-building reads as "never seen" until it next speaks. With it, the bridge recovers the whole fleet's
-state seconds after a restart without waking a single device.
-
-### TCP proxy
-
-**Settings** → **Networking** → **TCP Proxy**, target port **1883**. That address and port are what
-goes on each device's SD card.
-
-Railway does not terminate TLS on a TCP proxy, so this is plaintext MQTT. The props are on a
-local network for the length of an event and the traffic is screen changes and dock events, so
-that is an accepted trade for now — the credential, not the payload, is the thing worth
-protecting, and each one is scoped to a single prop. Moving to `mqtts://` means the broker holding
-its own certificate, and a check that the ESP32 has the RAM for mbedTLS next to LVGL's display
-buffers.
-
-The **site** service reaches the broker over the private network instead —
-`mqtt://mqtt.railway.internal:1883` — and never through the proxy.
-
----
-
-## 2. Set the broker's variables
-
-On the **broker** service:
-
-| Variable | Value |
+| Piece | Talks to |
 |---|---|
-| `MQTT_BRIDGE_USERNAME` | anything, e.g. `tp-bridge` |
-| `MQTT_BRIDGE_PASSWORD` | a long random string |
-| `MQTT_LIGHT_USERNAME` | optional, e.g. `tp-light` |
-| `MQTT_LIGHT_PASSWORD` | required if the username is set |
-| `MQTT_DEVICE_CREDENTIALS` | JSON, from step 3 |
-| `MQTT_PORT` | optional; defaults to `PORT`, then `1883` |
+| Broker (Mosquitto, `mqtt/`) | everything below |
+| Site bridge, inside the `sveltekit` service | broker, over the compose network |
+| Dashboard, a browser on `manage/devices` | the **site**, over SSE — never the broker |
+| Props (AguesGuard, Game, light rig) | site and broker, at the server's address |
 
-`mqtt/entrypoint.sh` turns these into a mosquitto password file and an ACL file at container
-start. Nothing is baked into the image — props get handed to players, and a credential in an image
-layer is a credential that leaks the first time anyone pulls it.
+---
 
-The resulting ACL, per principal:
+## Once per venue: the server
+
+1. Give the server a **fixed address** on the venue network: a static IP or a DHCP reservation. It
+   is written on every card.
+2. Copy `config/venue.example.json` to `config/venue.json` and fill it in:
+
+   ```json
+   {
+     "wifi": { "ssid": "...", "password": "..." },
+     "server": { "host": "192.168.1.10", "httpPort": 5173, "mqttPort": 1883 },
+     "cardSecret": "output of: openssl rand -hex 32"
+   }
+   ```
+
+   The CYD's radio is 2.4 GHz only, so the WiFi has to be too. The file is read each time cards are
+   made; editing it needs no restart.
+3. Copy `.env.example` to `.env` and set the two passwords. Without it the broker runs on the
+   throwaway development ones.
+4. `docker compose up -d --build`
+5. If props were registered before, press **sync broker logins** on `manage/devices`.
+
+Ports 5173 and 1883 must be reachable from the WiFi: check the server's firewall, and that the access
+point does not isolate its clients.
+
+**Back up `cardSecret`.** Every card's password is derived from it, so losing or changing it means
+re-making every card.
+
+| Changed | Then |
+|---|---|
+| WiFi or server address | create the cards again and rewrite `config.json` on each |
+| `cardSecret` | press **sync broker logins**, then create the cards again |
+| A password in `.env` | `docker compose up -d` |
+
+---
+
+## Once per CYD: the firmware
+
+Every CYD gets the same firmware, spares included. From `cyd/`:
+
+```sh
+pio run --target upload
+```
+
+---
+
+## Once per event: the cards
+
+1. Open the event under `manage/events` and press **create player cards**. Players who have not
+   chosen a character are listed and skipped.
+2. Unpack the zip. It has one folder per player.
+3. Copy the *contents* of a player's folder to the root of a FAT-formatted SD card.
+4. Put the card in any CYD and power it on.
+
+A player keeps the same card from event to event: making cards for an event points each one at the
+character version played there. A card whose WiFi and server have not changed needs no rewriting. Do
+this for the event you are about to run, because the last event you made cards for is the one that counts.
+
+### A spare or a replacement
+
+**download card** on the player's row gives an identical copy; its zip unpacks straight onto the card.
+Do not run both copies at once. They are the same client to the broker and will keep disconnecting
+each other.
+
+### A lost card
+
+A replacement does not disable the old card. To cut it off, delete the player's device on
+`manage/devices`, then download the card again: that makes a new identity.
+
+---
+
+## Broker logins
+
+The site bridge administers the broker through Mosquitto's dynamic-security plugin
+(`site/realtime/broker-logins.ts`). Making a card, or changing or deleting a device, updates the
+login at once, with no restart. State is kept in `dynamic-security.json` on the `mqtt-data` volume.
+
+The bridge and light rig logins come from the environment and are rewritten at every broker start by
+`mqtt/entrypoint.sh`. Device logins are carried over.
 
 | Principal | May publish | May subscribe |
 |---|---|---|
-| bridge | `tp/device/+/cmd`, `tp/cue/light`, `tp/broadcast/notify` | `tp/event/#`, `tp/device/+/status` |
+| bridge | `tp/device/+/cmd`, `tp/cue/light`, `tp/broadcast/notify`, broker administration | everything |
 | light rig | — | `tp/cue/light` |
-| a device | `tp/device/<its uid>/status`, plus the event topics its roles justify | `tp/device/<its uid>/cmd`, `tp/broadcast/notify` |
+| a device | `tp/device/<its uid>/status`, plus the events its roles justify | `tp/device/<its uid>/cmd`, `tp/broadcast/notify` |
 
-A device may **not** publish a command, on its own topic or anyone else's. A prop that walks out of
-the room in someone's pocket cannot drive the screens that are still in it.
+A device may **not** publish a command, on its own topic or anyone else's.
 
-Event permissions follow the device's roles in the registry:
-
-| Role | May publish |
+| Role | Adds |
 |---|---|
-| `aguesguard` | `tp/event/port/connected`, `tp/event/port/disconnected`, `tp/event/printer/connected`, `tp/event/print/taken` |
-| `game` | `tp/event/game/won` |
-| `light` | (subscribes `tp/cue/light`) |
-| `port`, `printer` | nothing — these are UID-carrying boards with no network of their own |
+| `aguesguard` | publish `tp/event/port/connected`, `port/disconnected`, `printer/connected`, `print/taken` |
+| `game` | publish `tp/event/game/won` |
+| `light` | subscribe `tp/cue/light` |
+| `port`, `printer` | nothing: these boards have no network of their own |
 
-`port/*` belongs to the AguesGuard rather than to the Port because the handheld is the networked
-half of a docking: it reads the Port's UID over UART and reports the pairing.
+To start over, run `MQTT_DYNSEC_RESET=1 docker compose up -d mqtt`, then `docker compose up -d mqtt`
+again without it, and press **sync broker logins**.
 
----
-
-## 3. Issue per-device credentials
-
-From `site/`, with the usual `MYSQL*` variables set:
-
-```sh
-pnpm mqtt:credentials
-```
-
-It reads the device registry, so the UIDs and roles it emits are the ones that actually exist. It
-prints two things: the JSON for `MQTT_DEVICE_CREDENTIALS`, and the `mqtt` block to put on each
-device's card.
-
-Passwords are not stored server-side — the broker keeps a hash and the device keeps the plaintext
-on its card. A rotation therefore means a trip to every affected card, so pass the current list
-back in when adding a prop and the existing ones are preserved:
-
-```sh
-MQTT_DEVICE_CREDENTIALS="$(current value from Railway)" pnpm mqtt:credentials
-```
-
-Devices whose UID is not topic-safe (`A-Z a-z 0-9 . _ : -`) are named and skipped: a UID with a
-`/`, `+` or `#` in it cannot be given an ACL, because its topics would collide with a wildcard.
+Traffic is plain HTTP and MQTT. The REST API identifies a card by its UID alone, which is why UIDs
+are random; treat the venue WiFi as the outer wall and keep it off the guest network.
 
 ---
 
-## 4. Point the site at the broker
+## Verify
 
-On the **site** service:
-
-| Variable | Value |
-|---|---|
-| `MQTT_URL` | `mqtt://mqtt.railway.internal:1883` (the private address of the broker service) |
-| `MQTT_USERNAME` | `MQTT_BRIDGE_USERNAME` from step 2 |
-| `MQTT_PASSWORD` | `MQTT_BRIDGE_PASSWORD` from step 2 |
-| `MQTT_CLIENT_ID` | optional; defaults to a per-process id |
-
-Leave `MQTT_URL` unset and the site still runs — the bridge logs that it has no broker, the
-dashboard shows "broker unreachable", and every command is refused with a 502. That is deliberate:
-the site is far more than its realtime layer, and a broker outage must not take the website down
-with it.
-
-The site service also has to run the realtime entrypoint, or there is no bridge at all. That is
-`startCommand` in `site/railway.toml` and the `CMD` in `site/dockerfile`; both say
-`pnpm migrate && pnpm start:realtime`. A **Deploy Command** set in the Railway dashboard silently
-replaces the image's `CMD`, which is how this service previously ended up serving plain
-adapter-node with no realtime layer in it — leave that field empty and let the repo decide.
-
----
-
-## 5. Configure a device
-
-`/config.json` on the card root gains an `mqtt` block:
-
-```json
-{
-  "wifi": { "ssid": "...", "password": "..." },
-  "apiUrl": "https://host/api/",
-  "domain": "host",
-  "deviceUid": "agues-01",
-  "sessionToken": "...",
-  "mqtt": {
-    "host": "tcp-proxy-host.railway.app",
-    "port": 12345,
-    "username": "agues-01",
-    "password": "..."
-  }
-}
-```
-
-`host` and `port` are the TCP proxy from step 1. `username` may be omitted — it defaults to
-`deviceUid`, which is what the ACL is written against. `webSocketPort` is gone; nothing reads it.
-
----
-
-## 6. Verify
-
-1. **The bridge is up.** The site's deploy log shows `[realtime] connected to broker`. If it says
-   `MQTT_URL is not set`, step 4 did not take.
-2. **A device is up.** Power one on; the broker log shows `New client connected` for its UID, and
-   `manage/devices` shows it online with its charge and signal.
-3. **Commands reach it.** Press **send virus** on `manage/devices`. The prop switches screen.
-4. **Presence is real.** Pull the device's power — do not shut it down. Within the keepalive
-   window it flips to offline on the dashboard, published by the broker from the last will with no
-   server-side heartbeat involved.
-5. **Retained state recovers.** Redeploy the site. The dashboard repopulates within a second or
-   two, without any device being touched — that is the retained status topics being replayed.
+1. The site log shows `[realtime] connected to broker`.
+2. Power on a CYD with a card: it shows the character, and `manage/devices` shows it online.
+3. Press **send virus**. The prop switches screen.
+4. Pull the power. Within the keepalive window it goes offline on the dashboard.
+5. Move the card to another CYD. It comes up as the same player.
 
 ---
 
 ## Troubleshooting
 
-**Every device shows "never seen".** The bridge is connected but nothing has published. Check the
-broker log for `Denied PUBLISH` — most likely the UID in `MQTT_DEVICE_CREDENTIALS` does not match
-the `deviceUid` on the card, so the ACL is written for a device that never connects.
+**"Insert player card" on the CYD.** No readable card, or an incomplete `config.json`; the line above
+says which. It keeps trying, so insert a good card. Check that the files are in the card's root, not
+in a folder.
 
-**A device connects and is immediately dropped.** Two props sharing a UID. MQTT client ids are
-unique per broker: the second connection kicks the first off, and they take turns forever. It
-looks exactly like a flapping network.
+**"Is this card registered?" on the CYD.** It is on the WiFi but got no character. Either its device
+was deleted, or the site is not reachable at `server.host` and `httpPort`.
 
-**Commands return 502.** The bridge has no broker. The site is fine; `MQTT_URL` or the credential
-is wrong, or the broker is down.
+**"Waiting for WiFi" on the CYD.** The network is out of reach and the card has never been online, so
+it has no stored character to show. A card that has been online starts anyway.
 
-**The dashboard shows nothing and `/api/realtime` returns 503.** The site is running `pnpm start`
-rather than `pnpm start:realtime` — check for a Deploy Command set in the Railway dashboard.
+**A device connects and is immediately dropped, over and over.** Two copies of one card are running.
+
+**A device is online for the API but not on the dashboard.** The broker refuses its login. Press
+**sync broker logins**.
+
+**Creating cards fails with a message about `venue.json`.** The message names the missing field.
+
+**Commands or cards fail with 502.** The site cannot reach the broker, or the broker did not answer:
+check that `mqtt` is running, and rebuild it if it predates the dynamic-security plugin.
+
+**`/api/realtime` returns 503.** The site was started without the bridge: `pnpm start` instead of
+`pnpm start:realtime` or `vite dev`.

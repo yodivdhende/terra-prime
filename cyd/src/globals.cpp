@@ -24,7 +24,7 @@ int mqttPort = 1883;
 String mqttUsername;
 String mqttPassword;
 
-const char *firmwareVersion = "0.0.5";
+const char *firmwareVersion = "0.0.6";
 
 
 TFT_eSPI tft = TFT_eSPI( screenHeight ,screenWidth ); /* TFT instance */

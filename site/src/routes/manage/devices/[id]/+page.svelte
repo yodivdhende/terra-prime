@@ -43,7 +43,13 @@
 		try {
 			const response = await fetch(`/api/devices/${draft.id}`, { method: 'delete' });
 			if (response.ok) {
-				TOAST_MANAGER.success('Device deleted');
+				const { loginRemoved } = await response.json();
+				if (loginRemoved) TOAST_MANAGER.success('Device deleted');
+				else {
+					TOAST_MANAGER.error(
+						'Device deleted, but its broker login could not be removed - use sync broker logins'
+					);
+				}
 				await goto(resolve('/manage/devices'));
 			} else {
 				TOAST_MANAGER.error('Failed to delete device');

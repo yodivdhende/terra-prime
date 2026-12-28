@@ -20,8 +20,8 @@ No state management. Logic lives in **service files** (`*.service.ts`), e.g. `us
 ### Realtime (`realtime/`, `src/lib/realtime/`)
 
 Devices talk to the site over **MQTT**, through a broker that runs as its own Railway service
-(`mqtt/`, deployed per `docs/MQTT_SETUP.md`). The site runs a **bridge** that holds the only broker
-credentials there are: it subscribes to what props publish, keeps the fleet's live state in memory,
+(`mqtt/`, set up per `docs/MQTT_SETUP.md`). The site runs a **bridge** that administers the broker's
+logins: it subscribes to what props publish, keeps the fleet's live state in memory,
 and publishes commands on behalf of the control room. The domain does not know which transport
 delivered anything.
 
@@ -29,6 +29,8 @@ delivered anything.
   handler in one process. `pnpm start` is adapter-node alone and has no realtime layer in it; the
   container runs `pnpm start:realtime`.
 - `realtime/bridge.ts` — the bridge. Plain Node, run under type stripping.
+- `realtime/broker-logins.ts` — device logins, added and revoked while the broker runs. Routes reach it
+  through `src/lib/server/device-card.service.ts`, which also builds player cards.
 - `src/lib/realtime/` — the shared contract: `topics.ts` (the device-facing API), `messages.ts`
   (payloads and their parsers), `stream.ts` (the browser-facing SSE frames), `registry.ts` (how a
   route reaches the bridge). **Nothing in this folder may import `$lib`, Drizzle or `$app/*`** —
@@ -104,7 +106,7 @@ the shared `db` client from `src/lib/db/mysql.ts` — no raw SQL.
 | `Mission_Printer` | `Mission` → Missions, `Device` → Devices | PK `(Mission, Device)`; association only |
 | `Devices` | `Id`, `Name`, `Uid` | The registry. `Uid` is unique — the identity the hardware presents on the wire or over MQTT |
 | `Device_Port` | `Device` → Devices | The port role. No columns of its own: being one is the whole of it |
-| `Device_AguesGuard` | `Device` → Devices, `CharacterVersion` → Character_Versions | The handheld, and which character version is loaded onto it |
+| `Device_AguesGuard` | `Device` → Devices, `CharacterVersion` → Character_Versions, `Player` → Users | The handheld — really its SD card, which carries the UID and works in any CYD — and which character version is loaded onto it. `Player` is unique: one card per player, re-bound per event. Null when registered by hand |
 | `Device_Game` | `Device` → Devices, `Port` → Devices | The game role, and the port it watches. `Port` must itself hold the port role — enforced in `device.repo.ts`, not by the database |
 | `Device_Printer` | `Device` → Devices, `PrintsAvailable` | The printer role of a device |
 | `Device_Light` | `Device` → Devices, `Endpoint`, `Fixture` | The light role |

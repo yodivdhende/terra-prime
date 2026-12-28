@@ -56,6 +56,29 @@
 		}
 	}
 
+	let syncing = $state(false);
+
+	/** Puts the broker's logins back in line with this list, after a broker reset for instance. */
+	async function syncLogins() {
+		syncing = true;
+		try {
+			const response = await fetch('/api/devices/sync-logins', { method: 'post' });
+			const body = await response.json().catch(() => null);
+			if (response.ok === false) {
+				TOAST_MANAGER.error(body?.message ?? 'could not sync the broker logins');
+				return;
+			}
+			TOAST_MANAGER.success(`${body.synced} broker logins in sync`);
+			if (body.skipped.length > 0) {
+				TOAST_MANAGER.error(`unusable uid: ${body.skipped.join(', ')}`);
+			}
+		} catch (err) {
+			TOAST_MANAGER.error(err instanceof Error ? err.message : 'Something went wrong');
+		} finally {
+			syncing = false;
+		}
+	}
+
 	async function showScreen(uid: string, screen: string) {
 		const result = await REALTIME_MANAGER.sendDeviceCommand(uid, { kind: 'cyd.show', screen });
 		if (result.ok) TOAST_MANAGER.success(`sent ${screen}`);
@@ -72,6 +95,14 @@
 				<WifiOff size="16" /> broker unreachable
 			{/if}
 		</span>
+		<button
+			class="btn"
+			type="button"
+			disabled={syncing || REALTIME_MANAGER.brokerConnected === false}
+			onclick={syncLogins}
+		>
+			{syncing ? 'syncing…' : 'sync broker logins'}
+		</button>
 		<a href={resolve('/manage/devices/new')} aria-label="new device"><CirclePlus /></a>
 	</div>
 	<DataTable items={devices} {columns}>

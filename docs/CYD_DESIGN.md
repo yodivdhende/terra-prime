@@ -454,8 +454,9 @@ so they're visible, not silently worked around.
 | Dashboard state | `site/src/lib/managers/realtime-manager.svelte.ts` |
 | Admin live dashboard | `site/src/routes/manage/devices/+page.svelte` |
 | Broker service | `mqtt/Dockerfile`, `mqtt/mosquitto.conf`, `mqtt/entrypoint.sh`, `mqtt/railway.toml` |
-| Per-device credentials | `site/db/mqtt-credentials.ts` |
-| Broker deployment guide | `docs/MQTT_SETUP.md` |
+| Broker logins | `site/realtime/broker-logins.ts` |
+| Player cards | `site/src/lib/server/device-card.service.ts`, `site/src/lib/utils/card-export.ts`, `config/venue.example.json` |
+| Local server and player card guide | `docs/MQTT_SETUP.md` |
 | Player/device read paths | `site/src/routes/api/my/character/`, `.../my/expertise/`, `.../my/implants/` |
 | Caller → character version | `site/src/lib/server/my-character.service.ts` |
 | Device registry | `site/src/lib/db/device.repo.ts`, `site/src/lib/db/schema/devices.ts` |

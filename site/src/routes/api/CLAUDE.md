@@ -194,6 +194,15 @@ and inserts a new row after that, so one extra may hold several NPC versions at 
 | PUT | `/api/events/[eventId]/extras` | admin | empty body (200) | Assign an NPC version to an extra; body: `{ userId: number, characterVersionId: number }`. 404 when the version is unknown; 400 when its character is not `kind: 'npc'`, or when the user is not enrolled as an extra here |
 | DELETE | `/api/events/[eventId]/extras` | admin | empty body (200) | Unassign one version, or remove the extra and every assignment when `characterVersionId` is omitted; body: `{ userId: number, characterVersionId?: number }` |
 
+### Player cards
+
+A player's AguesGuard is an SD card that works in any CYD. Each player has one card, kept across
+events and re-bound to the character version they play at the event it was last created for.
+
+| Method | Path | Auth | Returns | Description |
+|--------|------|------|---------|-------------|
+| POST | `/api/events/[eventId]/cards` | admin | `EventCards` (JSON, `no-store`) — `{ cards: { userId, playerName, characterName, config }[], skipped: { userId, playerName, reason }[] }` | Create or re-create cards; body: `{ userIds?: number[] }`, everyone when omitted. `config` is the card's `/config.json`, passwords included. The same player always gets the same UID and password. 500 naming the problem when `config/venue.json` is missing or incomplete, 502 when the broker is unreachable |
+
 ### Event Coupons
 
 A coupon is a discrete grant tied to one user and one event. Multiple coupons may exist per (event, user) pair. Only `type: 'budget'` is implemented today; a coupon's value only counts toward budget once redeemed (see `PUT /api/my/events/[eventId]/participants` below).
@@ -240,7 +249,11 @@ registered UID looks like.
 | GET | `/api/devices/ports` | admin | `{ id, name, uid }[]` (JSON) | Every device holding the `port` role — what the Game role's picker is filled from |
 | GET | `/api/devices/[id]` | admin | `Device` (JSON; 404 if not found) | Get a device and its roles |
 | POST | `/api/devices/[id]` | admin | empty body (200) | Update name/uid; body: `{ name, uid }`. 400 when `uid` belongs to another device |
-| DELETE | `/api/devices/[id]` | admin | empty body (200) | Delete a device. Its role rows go with it, any Game watching it as a Port loses that role, and it is detached from every mission it printed for |
+| DELETE | `/api/devices/[id]` | admin | `{ loginRemoved: boolean }` (JSON) | Delete a device. Its role rows go with it, any Game watching it as a Port loses that role, and it is detached from every mission it printed for. This is how a lost player card is cut off; `loginRemoved` is false when the broker could not be told |
+| POST | `/api/devices/sync-logins` | admin | `{ synced: number, skipped: string[] }` (JSON) | Make the broker's device logins match the registry. `skipped` lists UIDs that are not topic-safe. 502 when the broker is unreachable |
+
+Every create, edit, delete and role change also updates the device's broker login. That part is
+best-effort: the registry write stands even when the broker is away, and the sync above repairs it.
 
 ### Device roles
 

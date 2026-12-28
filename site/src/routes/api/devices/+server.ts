@@ -1,4 +1,5 @@
 import { deviceRepo, isNewDevice } from '$lib/db/device.repo';
+import { followDeviceChange } from '$lib/server/device-card.service';
 import { BadRequest } from '$lib/types/errors';
 import { UserRole } from '$lib/types/roles';
 import { getSessionToken } from '$lib/utils/cookies';
@@ -19,6 +20,7 @@ export const PUT: RequestHandler = async ({ cookies, request }) => {
 		if (isNewDevice(device) === false) throw new BadRequest();
 		const result = await deviceRepo.create(device);
 		if (result.ok === false) throw new BadRequest('uid is already registered');
+		await followDeviceChange(null, await deviceRepo.getWithId(result.id));
 		return json({ id: result.id });
 	});
 };

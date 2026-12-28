@@ -226,7 +226,8 @@ export const deviceAguesGuardRelations = relations(deviceAguesGuard, ({ one }) =
 	characterVersion: one(characterVersions, {
 		fields: [deviceAguesGuard.characterVersionId],
 		references: [characterVersions.id]
-	})
+	}),
+	player: one(users, { fields: [deviceAguesGuard.playerId], references: [users.id] })
 }));
 
 export const deviceGameRelations = relations(deviceGame, ({ one }) => ({

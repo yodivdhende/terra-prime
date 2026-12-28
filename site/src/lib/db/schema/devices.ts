@@ -26,6 +26,7 @@ import {
 	uniqueIndex,
 	varchar
 } from 'drizzle-orm/mysql-core';
+import { users } from './auth';
 import { characterVersions } from './characters';
 
 export const devices = mysqlTable(
@@ -54,15 +55,21 @@ export const devicePort = mysqlTable(
 	]
 );
 
-/** The handheld: which character version is currently loaded onto it. */
+/**
+ * The handheld, which in practice is its SD card: the UID and credentials live there, so a card
+ * moved to another CYD is still the same device. `Player` is whose card it is — one per player,
+ * re-bound to a new character version for every event — and null for one registered by hand.
+ */
 export const deviceAguesGuard = mysqlTable(
 	'Device_AguesGuard',
 	{
 		deviceId: int('Device').notNull(),
-		characterVersionId: int('CharacterVersion').notNull()
+		characterVersionId: int('CharacterVersion').notNull(),
+		playerId: int('Player')
 	},
 	(table) => [
 		primaryKey({ columns: [table.deviceId] }),
+		uniqueIndex('dagd_player').on(table.playerId),
 		foreignKey({
 			name: 'dagd_device',
 			columns: [table.deviceId],
@@ -72,7 +79,12 @@ export const deviceAguesGuard = mysqlTable(
 			name: 'dagd_character_version',
 			columns: [table.characterVersionId],
 			foreignColumns: [characterVersions.id]
-		})
+		}),
+		foreignKey({
+			name: 'dagd_player_user',
+			columns: [table.playerId],
+			foreignColumns: [users.id]
+		}).onDelete('set null')
 	]
 );
 

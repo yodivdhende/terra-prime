@@ -19,6 +19,9 @@ site/Thumbs.db
 !.env.example
 !.env.test
 
+# Venue WiFi, server address and card secret
+config/venue.json
+
 # Vite
 site/vite.config.js.timestamp-*
 site/vite.config.ts.timestamp-*

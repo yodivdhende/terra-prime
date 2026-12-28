@@ -39,21 +39,19 @@ export type IconPackRequest = {
 	groups: IconSource[];
 };
 
-export type IconPackResult = {
-	zip: Uint8Array<ArrayBuffer>;
-	/** What went in, for telling the admin what they got. */
-	files: string[];
+export type IconEntries = {
+	entries: ZipEntry[];
 	/** Ids that had no icon to export, per collection. */
 	skipped: { expertise: number[]; groups: number[] };
 };
 
-export async function buildIconPack(
+/** The icon files on their own, for whoever is putting an archive together. */
+export async function buildIconEntries(
 	{ expertise, groups }: IconPackRequest,
-	rasterize: RasterizeSvgAlpha,
-	now?: Date
-): Promise<IconPackResult> {
+	rasterize: RasterizeSvgAlpha
+): Promise<IconEntries> {
 	const entries: ZipEntry[] = [];
-	const skipped: IconPackResult['skipped'] = { expertise: [], groups: [] };
+	const skipped: IconEntries['skipped'] = { expertise: [], groups: [] };
 
 	for (const [collection, sources, directory] of [
 		['expertise', expertise, 'icons/expertise'],
@@ -73,6 +71,22 @@ export async function buildIconPack(
 		}
 	}
 
+	return { entries, skipped };
+}
+
+export type IconPackResult = {
+	zip: Uint8Array<ArrayBuffer>;
+	/** What went in, for telling the admin what they got. */
+	files: string[];
+	skipped: IconEntries['skipped'];
+};
+
+export async function buildIconPack(
+	request: IconPackRequest,
+	rasterize: RasterizeSvgAlpha,
+	now?: Date
+): Promise<IconPackResult> {
+	const { entries, skipped } = await buildIconEntries(request, rasterize);
 	return {
 		zip: createZip(entries, now),
 		files: entries.map((entry) => entry.path),

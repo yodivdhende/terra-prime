@@ -5,19 +5,22 @@ export const rows: (typeof implants.$inferInsert)[] = [
 		id: 1,
 		name: 'Combat Medic brons',
 		description: '1 charge = 1 stervende persoon terug tot levend wekken. (1 charges)',
-		cost: 150
+		cost: 150,
+		maxCharges: 1
 	},
 	{
 		id: 2,
 		name: 'Combat Medic zilver',
 		description: '1 charge = 1 stervende persoon terug tot levend wekken. (3 charges)',
-		cost: 200
+		cost: 200,
+		maxCharges: 3
 	},
 	{
 		id: 3,
 		name: 'Combat Medic gold',
 		description: '1 charge = 1 stervende persoon terug tot levend wekken. (5 charges)',
-		cost: 300
+		cost: 300,
+		maxCharges: 5
 	},
 	{ id: 4, name: 'Extra Prints brons', description: 'je krijgt 1 extra print', cost: 180 },
 	{ id: 5, name: 'Extra Prints zilver', description: 'je krijgt 2 extra print', cost: 230 },

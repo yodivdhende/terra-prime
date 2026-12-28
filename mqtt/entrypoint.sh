@@ -112,5 +112,9 @@ fi
 
 sed "s/__MQTT_PORT__/$MQTT_PORT/" "$CONFIG_DIR/mosquitto.conf.template" > "$CONFIG_DIR/mosquitto.conf"
 
+# The broker drops to the `mosquitto` user before it opens these, so a root-owned 0600 file stops
+# it from starting. Done last, because `mosquitto_passwd` rewrites the file as whoever runs it.
+chown mosquitto:mosquitto "$PASSWD_FILE" "$ACL_FILE"
+
 echo "mqtt: listening on $MQTT_PORT with $(grep -c '^user ' "$ACL_FILE") principals"
 exec mosquitto -c "$CONFIG_DIR/mosquitto.conf"

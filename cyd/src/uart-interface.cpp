@@ -8,12 +8,19 @@ String lastMessage = "";
 String receivedMessage = "";
 int timeUnit = 1000;
 
+void uartSerialSetup()
+{
+#ifdef DOCK_RX_PIN
+    DOCK_SERIAL.begin(115200, SERIAL_8N1, DOCK_RX_PIN, DOCK_TX_PIN);
+#endif
+}
+
 void uartSerialLoop()
 {
-    if (Serial.available())
+    if (DOCK_SERIAL.available())
     {
         Serial.print('-');
-        char incommingChar = Serial.read();
+        char incommingChar = DOCK_SERIAL.read();
         if (incommingChar == '\n')
         {
             Serial.println("SerialMessage: ");

@@ -14,7 +14,11 @@
  * local, which left that pointer dangling the moment `setupSD()` returned; it was harmless only
  * because nothing touched the card afterwards.
  */
+#if BOARD_SHARED_SPI
+static SPIClass &sdSpi = SPI;
+#else
 static SPIClass sdSpi(VSPI);
+#endif
 static bool sdReady = false;
 
 bool isSdReady() {
@@ -32,7 +36,7 @@ bool setupSD() {
   sdReady = false;
   SD.end();
 
-  if (!SD.begin(SS, sdSpi, SD_CLOCK_HZ)) {
+  if (!SD.begin(SD_CS, sdSpi, SD_CLOCK_HZ)) {
     logRed("Card Mount Failed");
     return false;
   }

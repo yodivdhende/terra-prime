@@ -13,7 +13,7 @@ Part of the terra-prime monorepo. The web server lives at `../site/` (SvelteKit 
 ## Prerequisites
 
 - **PlatformIO** CLI or VS Code extension
-- **Hardware** — ESP32 dev board with 320×240 TFT (ILI9341) and XPT2046 touch controller
+- **Hardware** — one of two boards, see Boards below. Both have a 320×240 TFT and an XPT2046 touch controller
 - **Battery** (optional) — dual-18650 "V8" shield with an **INA219** across its raw cell terminals (see Battery & Power Save)
 - **SD card** — FAT-formatted with `/config.json` at the root (see Runtime Config)
 - **SquareLine Studio 1.5.1** — only needed for UI design changes
@@ -37,7 +37,28 @@ pio device monitor                               # serial monitor (115200 baud)
 pio run --target upload && pio device monitor    # flash + monitor
 ```
 
-All commands run from the `cyd/` directory. Config: `platformio.ini`.
+All commands run from the `cyd/` directory. Config: `platformio.ini`. For the NM-CYD-C5, add
+`-c nm-cyd-c5.ini` to each of them: `pio run -c nm-cyd-c5.ini --target upload`.
+
+---
+
+## Boards
+
+| | Original CYD (ESP32-2432S028) | NM-CYD-C5 |
+|---|---|---|
+| Config | `platformio.ini` | `nm-cyd-c5.ini` |
+| Chip | ESP32 | ESP32-C5 (RISC-V), 16 MB flash |
+| Arduino core | 2.x | 3.3.x, from the pioarduino fork |
+| Display | ILI9341, set up in `lib/TFT_eSPI/User_Setup.h` | ST7789, set up in `nm-cyd-c5.ini` |
+| SPI | touch and SD share a peripheral on different pins | display, touch and SD share one bus: SCK 6, MISO 2, MOSI 7 |
+| Chip select | touch 33, SD 5 | display 23, touch 1, SD 10 |
+| INA219 (SDA / SCL) | GPIO 27 / 22 | GPIO 9 / 8, on CN1 |
+| Docked board | the USB port's UART | RX 4 / TX 5, on P5 |
+| Wake on touch | interrupt, GPIO 36 | no interrupt wired: naps of 100 ms with a touch check in between |
+
+`src/board.h` holds the differences; code elsewhere asks it rather than naming a chip. The C5 has a
+config file of its own because the two platforms install packages under the same names and break each
+other's builds when they share a PlatformIO home.
 
 ---
 
@@ -84,7 +105,9 @@ boot. Keep it that way: do not put per-player state in NVS or flash. Swap cards 
 
 | File | Purpose |
 |---|---|
-| `platformio.ini` | Build config — board, framework, baud rate, lib deps |
+| `platformio.ini` | Build config of the original CYD — board, framework, baud rate, lib deps |
+| `nm-cyd-c5.ini` | Build config of the NM-CYD-C5, display pins included |
+| `src/board.h` | Pins and wiring that differ between the boards |
 | `src/main.cpp` | Entry point — `setup()` / `loop()` wiring |
 | `src/globals.h/cpp` | Global state: screen dims, WiFi creds, API URL, touch SPI pins, `screenSetup()` |
 | `src/ui-implementation.h/cpp` | LVGL init, display flush, touch read callbacks, `uiSetup()` / `uiLoop()` |
@@ -164,7 +187,9 @@ inactivity timer — the backlight goes out, the radio is taken down, and the ES
 sleep. Light, not deep: RAM and the call stack survive, so the screen the player was on comes back
 already built. The XPT2046's IRQ line (GPIO 36) is the `ext0` wake source; on wake the backlight
 comes back, LVGL's inactivity is reset, and `reconnectWifi()` re-associates if the device was
-online — the MQTT client reconnects itself from there.
+online — the MQTT client reconnects itself from there. The NM-CYD-C5 has no IRQ line to wake on, so it
+sleeps in short naps and reads the touch controller between them; while it is plugged into a computer
+it only waits, because light sleep would drop the USB port.
 
 Re-associating takes a few seconds, so a screen opened right after a wake may find no network. That
 is what the SD cache is for: `apiGet()` serves the stored answer and the screen fills anyway.
@@ -254,7 +279,7 @@ The cache is disposable. Deleting `/cache` costs one round trip per screen.
 
 ## Gotchas
 
-- **Touch and the SD card share the VSPI peripheral** on different pins, and it listens to one data-in pin at a time. `readTouch()` in `src/ui-implementation.cpp` borrows it per reading and hands it back; without that, touch goes dead the moment the card mounts.
+- **On the original CYD, touch and the SD card share the VSPI peripheral** on different pins, and it listens to one data-in pin at a time. `readTouch()` in `src/ui-implementation.cpp` borrows it per reading and hands it back; without that, touch goes dead the moment the card mounts.
 - **`src/ui/` is generated code.** Manual edits are overwritten on the next SquareLine Studio export.
 - **SquareLine Studio export path** may be set to an absolute Windows path. Update it in SquareLine preferences when exporting from a different machine.
 - **TFT rotation:** `screenSetup()` sets rotation 0 (portrait); `uiSetup()` overrides to rotation 1 (landscape) for LVGL. Don't change the `uiSetup()` rotation without also updating LVGL display dimensions.

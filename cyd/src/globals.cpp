@@ -7,8 +7,9 @@
 const uint16_t screenWidth  = 320;
 const uint16_t screenHeight = 240;
 
-// Touch screen pins live in globals.h: power save wakes the board on the touch IRQ line.
+#if BOARD_SHARED_SPI == 0
 SPIClass tsSpi = SPIClass(VSPI);
+#endif
 XPT2046_Touchscreen ts(XPT2046_CS, XPT2046_IRQ);
 
 String wifi_ssid;
@@ -37,10 +38,21 @@ void clearScreen()
 
 void screenSetup()
 {
+#if BOARD_SHARED_SPI
+  // Nobody else on the bus may think it is being spoken to while the display starts up.
+  pinMode(XPT2046_CS, OUTPUT);
+  digitalWrite(XPT2046_CS, HIGH);
+  pinMode(SD_CS, OUTPUT);
+  digitalWrite(SD_CS, HIGH);
+  // The display goes first: it is what puts the bus on the right pins.
+  tft.init();
+  ts.begin(SPI);
+#else
   tsSpi.begin(XPT2046_CLK, XPT2046_MISO, XPT2046_MOSI, XPT2046_CS);
   ts.begin(tsSpi);
-  ts.setRotation(1);
   tft.init();
+#endif
+  ts.setRotation(1);
   tft.setRotation(0) ;
   clearScreen();
   tft.setTextFont(2);

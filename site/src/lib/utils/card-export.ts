@@ -1,4 +1,4 @@
-import type { PlayerCard } from '$lib/types/device-card';
+import type { DeviceCardConfig, PlayerCard } from '$lib/types/device-card';
 import type { ZipEntry } from './zip';
 
 /**
@@ -10,13 +10,22 @@ import type { ZipEntry } from './zip';
  */
 export function cardEntries(cards: PlayerCard[], icons: ZipEntry[]): ZipEntry[] {
 	const folders = cards.length === 1 ? [''] : uniqueFolders(cards);
-	return cards.flatMap((card, i) => [
+	return cards.flatMap(({ config }, i) => singleCardEntries(config, icons, folders[i]));
+}
+
+/** One card's files. Without a folder the archive unpacks straight onto the card. */
+export function singleCardEntries(
+	config: DeviceCardConfig,
+	icons: ZipEntry[],
+	folder = ''
+): ZipEntry[] {
+	return [
 		{
-			path: `${folders[i]}config.json`,
-			bytes: new TextEncoder().encode(JSON.stringify(card.config, null, 2))
+			path: `${folder}config.json`,
+			bytes: new TextEncoder().encode(JSON.stringify(config, null, 2))
 		},
-		...icons.map(({ path, bytes }) => ({ path: folders[i] + path, bytes }))
-	]);
+		...icons.map(({ path, bytes }) => ({ path: folder + path, bytes }))
+	];
 }
 
 /** Two players can share a name and a character name, so a clash falls back on the user id. */

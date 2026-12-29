@@ -87,6 +87,8 @@ this for the event you are about to run, because the last event you made cards f
 ### A spare or a replacement
 
 **download card** on the player's row gives an identical copy; its zip unpacks straight onto the card.
+**download SD card** in the device's **actions** menu on `manage/devices` does the same for any
+AguesGuard, without an event: it keeps the character the device is already bound to.
 Do not run both copies at once. They are the same client to the broker and will keep disconnecting
 each other.
 

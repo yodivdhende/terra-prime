@@ -2,10 +2,16 @@
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { CirclePlus, Wifi, WifiOff } from '@lucide/svelte';
+	import ActionMenu from '$lib/components/action-menu.svelte';
 	import DataTable from '$lib/components/data-table.svelte';
 	import type { Device } from '$lib/types/device';
+	import type { DeviceCardConfig } from '$lib/types/device-card';
 	import { TOAST_MANAGER } from '$lib/managers/toast-manager.svelte';
 	import { REALTIME_MANAGER } from '$lib/managers/realtime-manager.svelte';
+	import { fileSafe, singleCardEntries } from '$lib/utils/card-export';
+	import { loadCardIcons } from '$lib/utils/card-icons';
+	import { downloadFile } from '$lib/utils/download';
+	import { createZip } from '$lib/utils/zip';
 	import { isWebSerialSupported, programUid } from '$lib/utils/web-serial';
 	import type { PageProps } from './$types';
 
@@ -31,7 +37,8 @@
 		})
 	);
 
-	let programmingId: number | null = $state(null);
+	/** The row that is working, and what it is doing. */
+	let busy: { deviceId: number; label: string } | null = $state(null);
 	const webSerial = isWebSerialSupported();
 
 	onMount(() => REALTIME_MANAGER.connect());
@@ -46,14 +53,53 @@
 	];
 
 	async function program(device: { id: number; uid: string }) {
-		programmingId = device.id;
+		busy = { deviceId: device.id, label: 'programming…' };
 		try {
 			const result = await programUid(device.uid);
 			if (result.ok) TOAST_MANAGER.success('Uid written to the board');
 			else TOAST_MANAGER.error(result.error);
 		} finally {
-			programmingId = null;
+			busy = null;
 		}
+	}
+
+	/** The zip unpacks onto the card root. It is built here because the icons need a canvas. */
+	async function downloadCard(device: { id: number; name: string }) {
+		busy = { deviceId: device.id, label: 'building…' };
+		try {
+			const response = await fetch(`/api/devices/${device.id}/card`, { method: 'post' });
+			if (response.ok === false) {
+				const body = await response.json().catch(() => null);
+				throw new Error(body?.message ?? 'could not create the card');
+			}
+			const config: DeviceCardConfig = await response.json();
+			downloadFile(
+				createZip(singleCardEntries(config, await loadCardIcons())),
+				`${fileSafe(`sd card ${device.name}`)}.zip`,
+				'application/zip'
+			);
+		} catch (err) {
+			TOAST_MANAGER.error(err instanceof Error ? err.message : 'Something went wrong');
+		} finally {
+			busy = null;
+		}
+	}
+
+	function actionsFor(device: Device) {
+		const working = busy !== null;
+		return [
+			...(webSerial
+				? [{ label: 'program via USB', disabled: working, onclick: () => program(device) }]
+				: []),
+			{
+				label: 'send virus',
+				disabled: REALTIME_MANAGER.brokerConnected === false,
+				onclick: () => showScreen(device.uid, 'virus')
+			},
+			...(device.roles.some(({ role }) => role === 'aguesguard')
+				? [{ label: 'download SD card', disabled: working, onclick: () => downloadCard(device) }]
+				: [])
+		];
 	}
 
 	let syncing = $state(false);
@@ -126,25 +172,12 @@
 						offline
 					{/if}
 				</td>
-				<td class="row-actions">
-					{#if webSerial}
-						<button
-							class="btn"
-							type="button"
-							disabled={programmingId === device.id}
-							onclick={() => program(device)}
-						>
-							{programmingId === device.id ? 'programming…' : 'program via USB'}
-						</button>
-					{/if}
-					<button
-						class="btn"
-						type="button"
-						disabled={REALTIME_MANAGER.brokerConnected === false}
-						onclick={() => showScreen(device.uid, 'virus')}
-					>
-						send virus
-					</button>
+				<td>
+					<ActionMenu
+						label={busy?.deviceId === device.id ? busy.label : 'actions'}
+						disabled={busy?.deviceId === device.id}
+						actions={actionsFor(device)}
+					/>
 				</td>
 			</tr>
 		{/snippet}
@@ -182,10 +215,5 @@
 
 	.unseen {
 		opacity: 0.5;
-	}
-
-	.row-actions {
-		display: flex;
-		gap: 8px;
 	}
 </style>

@@ -250,6 +250,7 @@ registered UID looks like.
 | GET | `/api/devices/[id]` | admin | `Device` (JSON; 404 if not found) | Get a device and its roles |
 | POST | `/api/devices/[id]` | admin | empty body (200) | Update name/uid; body: `{ name, uid }`. 400 when `uid` belongs to another device |
 | DELETE | `/api/devices/[id]` | admin | `{ loginRemoved: boolean }` (JSON) | Delete a device. Its role rows go with it, any Game watching it as a Port loses that role, and it is detached from every mission it printed for. This is how a lost player card is cut off; `loginRemoved` is false when the broker could not be told |
+| POST | `/api/devices/[id]/card` | admin | `DeviceCardConfig` (JSON, `no-store`) | The `/config.json` for one AguesGuard's SD card, passwords included, with its broker login ensured. Re-binds nothing. 400 when the device has no `aguesguard` role or its UID is not topic-safe, 404 when it does not exist, 500 when `config/venue.json` is missing or incomplete, 502 when the broker is unreachable |
 | POST | `/api/devices/sync-logins` | admin | `{ synced: number, skipped: string[] }` (JSON) | Make the broker's device logins match the registry. `skipped` lists UIDs that are not topic-safe. 502 when the broker is unreachable |
 
 Every create, edit, delete and role change also updates the device's broker login. That part is

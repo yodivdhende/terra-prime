@@ -59,6 +59,15 @@ void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *pixelmap)
     lv_disp_flush_ready(disp);
 }
 
+#if BOARD_SHARED_SPI
+/** One bus and one set of pins: chip select alone decides who is being read. */
+static bool readTouch(TS_Point &point)
+{
+    const bool touched = ts.touched();
+    if (touched) point = ts.getPoint();
+    return touched;
+}
+#else
 /**
  * The touch controller and the SD card sit on different pins of the same SPI peripheral. Its clock
  * and data-out reach both sets of pins, but it listens to one data-in pin at a time, and mounting
@@ -78,6 +87,7 @@ static bool readTouch(TS_Point &point)
     listenToSpiPin(MISO);
     return touched;
 }
+#endif
 
 /*Read the touchpad*/
 void my_touchpad_read(lv_indev_t *indev_driver, lv_indev_data_t *data)

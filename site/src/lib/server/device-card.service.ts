@@ -5,7 +5,7 @@ import { getRealtimeBridge, type DeviceLogin, type RealtimeBridge } from '$lib/r
 import { isTopicSafeUid } from '$lib/realtime/topics';
 import type { Device } from '$lib/types/device';
 import type { DeviceCardConfig, EventCards } from '$lib/types/device-card';
-import { RequestError } from '$lib/types/errors';
+import { BadRequest, NotFoundRequest, RequestError } from '$lib/types/errors';
 import { readVenueConfig, type VenueConfig } from './venue-config.service';
 
 /**
@@ -90,6 +90,24 @@ export async function createEventCards(eventId: number, userIds?: number[]): Pro
 		result.cards.push({ userId, playerName, characterName, config: configFor(device, venue) });
 	}
 	return result;
+}
+
+/**
+ * The card for one registered AguesGuard, whoever it belongs to. Unlike `createEventCards` this
+ * does not re-bind anything: the card shows the character the device already points at.
+ */
+export async function createDeviceCard(deviceId: number): Promise<DeviceCardConfig> {
+	const device = await deviceRepo.getWithId(deviceId);
+	if (device == null) throw new NotFoundRequest();
+	if (device.roles.some(({ role }) => role === 'aguesguard') === false) {
+		throw new BadRequest('only an aguesguard has an SD card');
+	}
+	if (isTopicSafeUid(device.uid) === false) {
+		throw new BadRequest('this uid cannot be used on the broker');
+	}
+	const venue = await readVenueConfig();
+	await onBroker(requireBridge().ensureDeviceLogin(loginFor(device, venue)));
+	return configFor(device, venue);
 }
 
 /** Brings the broker in line with the registry: missing logins added, stray ones removed. */

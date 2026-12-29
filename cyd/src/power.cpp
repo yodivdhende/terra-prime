@@ -2,6 +2,7 @@
 #include <Wire.h>
 #include <WiFi.h>
 #include <esp_sleep.h>
+#include <driver/gpio.h>
 #include <lvgl.h>
 #include <globals.h>
 #include <connection.h>
@@ -24,8 +25,8 @@
  * | Vin-   | the shield's battery input, i.e. the load side        |
  * | VCC    | 3V3                                                  |
  * | GND    | GND                                                  |
- * | SDA    | GPIO 27 (CN1)                                        |
- * | SCL    | GPIO 22 (CN1/P3)                                      |
+ * | SDA    | GPIO 27 (CN1), or GPIO 9 (CN1) on the NM-CYD-C5       |
+ * | SCL    | GPIO 22 (CN1/P3), or GPIO 8 (CN1) on the NM-CYD-C5    |
  *
  * Current therefore reads positive while the pack discharges and negative while it charges.
  *
@@ -39,7 +40,8 @@
  * Power save is the other half of making a battery last an evening: after `POWER_SAVE_IDLE_MS`
  * without a touch the backlight goes out and the ESP32 enters **light** sleep, which keeps RAM and
  * the call stack intact so the UI comes back exactly as the player left it. The XPT2046 pulls its
- * IRQ line low on touch, and that line wakes the chip.
+ * IRQ line low on touch, and that line wakes the chip. The NM-CYD-C5 does not wire that line, so
+ * there the chip naps and checks for a touch in between.
  */
 
 /** Address the breakout ships with (A0 and A1 both tied low). */
@@ -56,9 +58,6 @@
 /** Shunt voltage register: signed, 10uV per count. */
 #define INA219_SHUNT_VOLTAGE_LSB 0.00001f
 
-/** I2C pins, chosen from what the CYD breaks out on CN1/P3 and clear of both SPI buses. */
-#define BATTERY_SDA_PIN 27
-#define BATTERY_SCL_PIN 22
 /** The bus only carries this one slow sensor. */
 #define BATTERY_I2C_HZ 100000
 
@@ -79,6 +78,8 @@
 #define POWER_SAVE_IDLE_MS 120000UL
 /** How long to wait for the network to come back after a wake before giving up on it. */
 #define POWER_SAVE_WIFI_TIMEOUT_MS 10000UL
+/** Without a touch interrupt: how long to nap between looks. A tap has to outlast this to be seen. */
+#define POWER_SAVE_NAP_MS 100UL
 
 /**
  * Discharge curve for a *single* 18650 — the V8 shield wires its two cells in parallel, so the pack
@@ -183,16 +184,51 @@ static void setBacklight(bool on)
     digitalWrite(TFT_BL, on ? TFT_BACKLIGHT_ON : !TFT_BACKLIGHT_ON);
 }
 
+#if XPT2046_IRQ == 255
+static bool isTouched()
+{
+    return ts.touched();
+}
+
+/** Returns once the screen is touched. Light sleep cuts the USB port, so a plugged-in board waits. */
+static void sleepUntilTouched()
+{
+    // Otherwise the pin lets go during sleep and the backlight can glow.
+    gpio_sleep_sel_dis((gpio_num_t)TFT_BL);
+    while (isTouched() == false)
+    {
+        if (Serial.isPlugged())
+        {
+            delay(POWER_SAVE_NAP_MS);
+            continue;
+        }
+        esp_sleep_enable_timer_wakeup(POWER_SAVE_NAP_MS * 1000ULL);
+        esp_light_sleep_start();
+    }
+}
+#else
+static bool isTouched()
+{
+    return digitalRead(XPT2046_IRQ) == LOW;
+}
+
+static void sleepUntilTouched()
+{
+    esp_sleep_enable_ext0_wakeup((gpio_num_t)XPT2046_IRQ, 0);
+    esp_light_sleep_start();
+}
+#endif
+
 /**
- * Backlight off, radio off, then light sleep until the touch controller pulls its IRQ line low.
- * Execution resumes on the line after `esp_light_sleep_start()` with RAM intact, so the screen the
+ * Backlight off, radio off, then light sleep until the screen is touched.
+ * Execution resumes after `sleepUntilTouched()` with RAM intact, so the screen the
  * player was on is still built and still holds its data — only the network has to be picked back up.
  */
 static void enterPowerSave()
 {
-    // ext0 wakes on a *level*, so a finger still on the glass would wake the device the instant it
-    // slept. Wait for the release instead.
-    if (digitalRead(XPT2046_IRQ) == LOW) return;
+    // A finger still on the glass would wake the device the instant it slept. Wait for the release
+    // instead.
+    if (isTouched()) return;
 
     Serial.println("power: entering power save");
     Serial.flush();
@@ -208,8 +244,7 @@ static void enterPowerSave()
     }
 
     setBacklight(false);
-    esp_sleep_enable_ext0_wakeup((gpio_num_t)XPT2046_IRQ, 0);
-    esp_light_sleep_start();
+    sleepUntilTouched();
 
     setBacklight(true);
     Serial.println("power: woken by touch");

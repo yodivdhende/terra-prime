@@ -4,13 +4,7 @@
 #include <TFT_eSPI.h>
 #include <Arduino.h>
 #include <XPT2046_Touchscreen.h>
-
-/*Touch screen config*/
-#define XPT2046_IRQ 36 //GPIO driver cảm ứng
-#define XPT2046_MOSI 32
-#define XPT2046_MISO 39
-#define XPT2046_CLK 25
-#define XPT2046_CS 33
+#include <board.h>
 
 extern const uint16_t screenWidth;
 extern const uint16_t screenHeight;

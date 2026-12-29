@@ -11,12 +11,10 @@
 	import type { LarpEvent } from '$lib/db/event.repo';
 	import { TOAST_MANAGER } from '$lib/managers/toast-manager.svelte';
 	import { HardDriveDownload } from '@lucide/svelte';
-	import type { Expertise, ExpertiseGroup } from '$lib/db/expertise.repo';
 	import type { EventCards } from '$lib/types/device-card';
 	import { cardEntries, fileSafe } from '$lib/utils/card-export';
+	import { loadCardIcons } from '$lib/utils/card-icons';
 	import { downloadFile } from '$lib/utils/download';
-	import { buildIconEntries } from '$lib/utils/icon-export';
-	import { rasterizeSvgAlpha } from '$lib/utils/rasterize-svg';
 	import { createZip } from '$lib/utils/zip';
 
 	/** A row of `GET /api/characters/versions`; kept local so no server module is imported here. */
@@ -68,12 +66,6 @@
 	let buildingCards = $state(false);
 	let cardNote = $state('');
 
-	async function getJson<T>(path: string): Promise<T> {
-		const response = await fetch(path);
-		if (response.ok === false) throw new Error(`could not load ${path}`);
-		return response.json();
-	}
-
 	/**
 	 * Downloads SD card contents for every player, or for one. Asking again gives the same card, so
 	 * this is also how a broken one is replaced. The archive is built in this tab because turning
@@ -95,19 +87,10 @@
 			}
 			const { cards, skipped }: EventCards = await response.json();
 			if (cards.length > 0) {
-				const [expertise, groups] = await Promise.all([
-					getJson<Expertise[]>('/api/expertise'),
-					getJson<ExpertiseGroup[]>('/api/expertise/groups')
-				]);
-				const withIds = (items: (Expertise | ExpertiseGroup)[]) =>
-					items.flatMap((item) => (item.id == null ? [] : [{ id: item.id, icon: item.icon }]));
-				const icons = await buildIconEntries(
-					{ expertise: withIds(expertise), groups: withIds(groups) },
-					rasterizeSvgAlpha
-				);
+				const icons = await loadCardIcons();
 				const label = userId == null ? (event.name ?? '') : cards[0].playerName;
 				downloadFile(
-					createZip(cardEntries(cards, icons.entries)),
+					createZip(cardEntries(cards, icons)),
 					`${fileSafe(`player cards ${label}`)}.zip`,
 					'application/zip'
 				);

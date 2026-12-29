@@ -45,6 +45,7 @@ static void waitForCharacter() {
 
 void setup () {
   Serial.begin(115200);
+  uartSerialSetup();
   screenSetup();
   powerSetup();
   logWhite("booting V%s", firmwareVersion);

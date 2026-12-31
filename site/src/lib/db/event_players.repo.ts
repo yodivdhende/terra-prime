@@ -66,6 +66,28 @@ class EventPlayersRepo {
 		}));
 	}
 
+	/** Everyone at the event, including those who have not chosen a character version yet. */
+	public async getCardHolders(eventId: number): Promise<CardHolder[]> {
+		const rows = await db
+			.select({
+				userId: users.id,
+				playerName: users.name,
+				characterVersionId: characterVersions.id,
+				characterName: characters.name
+			})
+			.from(eventPlayers)
+			.innerJoin(users, eq(users.id, eventPlayers.userId))
+			.leftJoin(characterVersions, eq(characterVersions.id, eventPlayers.characterVersionId))
+			.leftJoin(characters, eq(characters.id, characterVersions.characterId))
+			.where(eq(eventPlayers.eventId, eventId))
+			.orderBy(users.name);
+		return rows.map((row) => ({
+			...row,
+			playerName: row.playerName ?? '',
+			characterName: row.characterName ?? ''
+		}));
+	}
+
 	public async getSumPriorRewardBudget({
 		characterId,
 		excludeEventId
@@ -159,6 +181,13 @@ class EventPlayersRepo {
 export const eventPlayersRepo = new EventPlayersRepo();
 
 export type EventPlayerCharacter = Character & { characterVersionId: number };
+
+export type CardHolder = {
+	userId: number;
+	playerName: string;
+	characterVersionId: number | null;
+	characterName: string;
+};
 
 export type EventPlayer = {
 	eventId: number;

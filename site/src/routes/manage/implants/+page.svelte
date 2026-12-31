@@ -15,6 +15,7 @@
 		{ label: 'Id', key: 'id' },
 		{ label: 'Name', key: 'name' },
 		{ label: 'Description', key: 'description' },
+		{ label: 'Max charges', key: 'maxCharges' },
 		{ label: 'Cost', key: 'cost' }
 	];
 
@@ -49,6 +50,7 @@
 				<td><a href={resolve('/manage/implants/[id]', { id: String(implant.id) })}>{implant.id}</a></td>
 				<td>{implant.name}</td>
 				<td>{implant.description}</td>
+				<td>{implant.maxCharges || '—'}</td>
 				<td><input type="number" min="0" bind:value={implant.cost} /></td>
 			</tr>
 		{/snippet}

@@ -5,11 +5,16 @@
 #include <ui/ui.h>
 #include <globals.h>
 #include <character.h>
+#include <ui-expertise.h>
+#include <ui-implants.h>
+#include <ui-status-bar.h>
 #include <XPT2046_Touchscreen.h>
 
 /*Don't forget to set Sketchbook location in File/Preferences to the path of your UI project (the parent foder of this INO file)*/
-const uint16_t screenWidth  = 320;
-const uint16_t screenHeight = 240;
+// Deliberately file-local copies of what `globals.cpp` exports: the display buffer below is sized
+// at compile time, which an `extern const` cannot do.
+static const uint16_t displayWidth  = 320;
+static const uint16_t displayHeight = 240;
 
 /*Loading sreen*/
 
@@ -19,7 +24,7 @@ const uint16_t screenHeight = 240;
 /*Change to your screen resolution*/
 enum
 {
-    SCREENBUFFER_SIZE_PIXELS = screenWidth * screenHeight / 10
+    SCREENBUFFER_SIZE_PIXELS = displayWidth * displayHeight / 10
 };
 static lv_color_t buf[SCREENBUFFER_SIZE_PIXELS];
 
@@ -54,12 +59,42 @@ void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *pixelmap)
     lv_disp_flush_ready(disp);
 }
 
+#if BOARD_SHARED_SPI
+/** One bus and one set of pins: chip select alone decides who is being read. */
+static bool readTouch(TS_Point &point)
+{
+    const bool touched = ts.touched();
+    if (touched) point = ts.getPoint();
+    return touched;
+}
+#else
+/**
+ * The touch controller and the SD card sit on different pins of the same SPI peripheral. Its clock
+ * and data-out reach both sets of pins, but it listens to one data-in pin at a time, and mounting
+ * the card claims that for the card. So it is borrowed for each touch reading and handed back.
+ * Nothing can use the card in between: everything here runs from `loop()`, one thing at a time.
+ */
+static void listenToSpiPin(uint8_t pin)
+{
+    pinMatrixInAttach(pin, VSPIQ_IN_IDX, false);
+}
+
+static bool readTouch(TS_Point &point)
+{
+    listenToSpiPin(XPT2046_MISO);
+    const bool touched = ts.touched();
+    if (touched) point = ts.getPoint();
+    listenToSpiPin(MISO);
+    return touched;
+}
+#endif
+
 /*Read the touchpad*/
 void my_touchpad_read(lv_indev_t *indev_driver, lv_indev_data_t *data)
 {
-    if (ts.touched())
+    TS_Point p;
+    if (readTouch(p))
     {
-        TS_Point p = ts.getPoint();
         // Some very basic auto calibration so it doesn't go out of range
         if (p.x < touchScreenMinimumX)
             touchScreenMinimumX = p.x;
@@ -70,8 +105,8 @@ void my_touchpad_read(lv_indev_t *indev_driver, lv_indev_data_t *data)
         if (p.y > touchScreenMaximumY)
             touchScreenMaximumY = p.y;
         // Map this to the pixel position
-        data->point.x = map(p.x, touchScreenMinimumX, touchScreenMaximumX, 1, screenWidth);  /* Touchscreen X calibration */
-        data->point.y = map(p.y, touchScreenMinimumY, touchScreenMaximumY, 1, screenHeight); /* Touchscreen Y calibration */
+        data->point.x = map(p.x, touchScreenMinimumX, touchScreenMaximumX, 1, displayWidth);  /* Touchscreen X calibration */
+        data->point.y = map(p.y, touchScreenMinimumY, touchScreenMaximumY, 1, displayHeight); /* Touchscreen Y calibration */
         data->state = LV_INDEV_STATE_PR;
 
         // Serial.print( "Touch x " );
@@ -104,7 +139,7 @@ void uiSetup()
     tft.setRotation(1); /* Landscape orientation, flipped */
 
     static lv_disp_t *disp;
-    disp = lv_display_create(screenWidth, screenHeight);
+    disp = lv_display_create(displayWidth, displayHeight);
     lv_display_set_buffers(disp, buf, NULL, SCREENBUFFER_SIZE_PIXELS * sizeof(lv_color_t), LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, my_disp_flush);
 
@@ -116,6 +151,13 @@ void uiSetup()
     lv_tick_set_cb(my_tick_get_cb);
 
     ui_init();
+    // Screen contents that come from the API live outside the generated `ui/`, and are wired up
+    // once the generated objects exist.
+    uiExpertiseInit();
+    uiImplantsInit();
+    // The header's battery and WiFi icons are the same: generated as one static frame, given their
+    // state from outside.
+    uiStatusBarInit();
 
     Serial.println("Setup done");
 }

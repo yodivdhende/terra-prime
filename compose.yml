@@ -10,6 +10,8 @@ services:
     volumes:
       - ./site:/app
       - /app/node_modules
+      # `venue.json`: the WiFi, server address and card secret written on player cards.
+      - ./config:/config:ro
     env_file:
       - ./site/.env
     environment:
@@ -18,9 +20,33 @@ services:
       - MYSQLUSER=yodi
       - MYSQLPASSWORD=Tester@123
       - MYSQLDATABASE=testaliceDB
+      # `vite dev` starts the bridge through the `realtime-bridge` plugin in `vite.config.ts`.
+      - MQTT_URL=mqtt://mqtt:1883
+      - MQTT_USERNAME=tp-bridge
+      - MQTT_PASSWORD=${MQTT_BRIDGE_PASSWORD:-bridge-dev}
+      - VENUE_CONFIG=/config/venue.json
     depends_on:
       migrate:
         condition: service_completed_successfully
+
+  # The broker. Device logins are added by the site while it runs; the two below are the only ones
+  # set here. Put real passwords in `.env` (see `.env.example`) before an event.
+  mqtt:
+    container_name: terra-prime-mqtt
+    build:
+      context: ./mqtt
+      dockerfile: Dockerfile
+    ports:
+      - 1883:1883
+    environment:
+      - MQTT_PORT=1883
+      - MQTT_BRIDGE_USERNAME=tp-bridge
+      - MQTT_BRIDGE_PASSWORD=${MQTT_BRIDGE_PASSWORD:-bridge-dev}
+      - MQTT_LIGHT_USERNAME=tp-light
+      - MQTT_LIGHT_PASSWORD=${MQTT_LIGHT_PASSWORD:-light-dev}
+      - MQTT_DYNSEC_RESET=${MQTT_DYNSEC_RESET:-0}
+    volumes:
+      - mqtt-data:/mosquitto/data
 
   db:
     container_name: terra-prime-db
@@ -78,6 +104,7 @@ services:
   #
 volumes:
   db-data:
+  mqtt-data:
 
 networks:
   default:

@@ -1,0 +1,13 @@
+{
+  "wifi": { "ssid": "your-wifi-name", "password": "your-wifi-password" },
+  "apiUrl": "https://terra-prime.example.com/api/",
+  "domain": "terra-prime.example.com",
+  "deviceUid": "AG-0001",
+  "sessionToken": "",
+  "mqtt": {
+    "host": "mqtt.example.com",
+    "port": 1883,
+    "username": "AG-0001",
+    "password": "per-device-mqtt-password"
+  }
+}

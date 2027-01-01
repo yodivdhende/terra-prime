@@ -18,4 +18,10 @@
      * version that is.
      */
     ApiResult apiGet(const String& path, int characterVersionId);
+
+    /**
+     * POST an empty body to `{api_url}{path}` with this device's credentials. Returns the response
+     * body, or "" for anything that is not a 200. Never cached and never retried.
+     */
+    String apiPost(const String& path);
 #endif

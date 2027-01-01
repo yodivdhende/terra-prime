@@ -89,11 +89,11 @@ flowchart TB
     uart["uart-interface.h/.cpp\nreads the docked board's UID,\ncalls publishPortConnected()"]
     notify["ui-notify.h/.cpp\nbanner on lv_layer_top()\nfor cyd.notify"]
     power["power.h/.cpp\nINA219 over I2C, charge curve,\nidle → light sleep, wake on touch"]
-    status["ui-status-bar.h/.cpp\nbattery + WiFi icons\nin every screen's header"]
+    status["ui-shell.h/.cpp\nframe, header, navigation"]
     ui["ui-implementation.h/.cpp\nLVGL init, display flush,\ntouch read, uiSetup()/uiLoop()"]
-    screens["ui/*\nSquareLine Studio screens:\nHome, DownloadScreen, LootScreen,\nVirusScreen, Expertise, Implants, Messages"]
+    screens["ui/*\nSquareLine Studio screens:\nDownloadScreen, LootScreen, VirusScreen"]
     xition["ui-downloading.cpp / ui-loot.cpp / ui-virus.cpp\nscreen-transition logic"]
-    data["ui-expertise.cpp / ui-implants.cpp\nscreen contents from api/my/*"]
+    data["ui-home / ui-expertise /\nui-implants / ui-messages .cpp\nhand-written screens"]
 
     main --> sd
     main --> conn
@@ -161,7 +161,7 @@ flowchart LR
     touch["XPT2046 IRQ\nGPIO 36"] -- "ext0 wake" --> power
     power -- "idle 2 min" --> sleep["light sleep\nbacklight off, radio down"]
     radio["WiFi radio"] -- "RSSI" --> level["wifiStrengthLevel()\n0-4 bars"]
-    power -- "percentage, charging" --> bar["ui-status-bar.cpp\nheader icons"]
+    power -- "percentage, charging" --> bar["ui-shell.cpp\nheader indicators"]
     power -- "percentage" --> mq
     level --> bar
     level -- "status.wifiStrength" --> mq["tp/device/{uid}/status\n(retained)"]
@@ -434,7 +434,7 @@ so they're visible, not silently worked around.
 | Icon pack export | `site/src/lib/utils/icon-export.ts`, `.../lvgl-image.ts`, `.../zip.ts`, `.../rasterize-svg.ts` |
 | WiFi connect, reconnect, RSSI → bars | `cyd/src/connection.cpp` |
 | Battery metering and power save | `cyd/src/power.h`, `cyd/src/power.cpp` |
-| Header battery / WiFi icons | `cyd/src/ui-status-bar.h`, `cyd/src/ui-status-bar.cpp` |
+| Frame, header and navigation | `cyd/src/ui-shell.h`, `cyd/src/ui-shell.cpp` |
 | MQTT client | `cyd/src/mqtt-client.h`, `cyd/src/mqtt-client.cpp` |
 | Notification banner | `cyd/src/ui-notify.h`, `cyd/src/ui-notify.cpp` |
 | REST client / credentials | `cyd/src/api.h`, `cyd/src/api.cpp` |
@@ -442,7 +442,7 @@ so they're visible, not silently worked around.
 | UART token input | `cyd/src/uart-interface.h`, `cyd/src/uart-interface.cpp` |
 | LVGL/display glue | `cyd/src/ui-implementation.h`, `cyd/src/ui-implementation.cpp` |
 | Screen-transition logic | `cyd/src/ui-downloading.cpp`, `cyd/src/ui-loot.cpp`, `cyd/src/ui-virus.cpp` |
-| Screen contents from the API | `cyd/src/ui-expertise.cpp`, `cyd/src/ui-implants.cpp` |
+| Home, expertise, implants, messages | `cyd/src/ui-home.cpp`, `ui-expertise.cpp`, `ui-implants.cpp`, `ui-messages.cpp` |
 | SquareLine-generated screens | `cyd/src/ui/*` |
 | SquareLine project source | `cyd/ui-project/cyd-interface.spj` |
 | Firmware architecture notes | `cyd/CLAUDE.md` |

@@ -1,25 +1,23 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <lvgl.h>
-#include <ui/ui.h>
 #include <api.h>
 #include <character.h>
-#include <ui-expertise.h>
+#include <ui-shell.h>
+#include <ui-views.h>
 
 /**
- * The Expertise screen: one progress bar per expertise the character has, filled from
- * `Character_Version_Expertise.Value`.
+ * Expertise, in two levels: a tile per group, then the expertise inside one group. Levels are drawn
+ * as bars, never as numbers. A group's bar is the mean of the character's expertise in it.
  *
- * `src/ui/` is generated from the SquareLine project, so nothing here edits it — the screen arrives
- * with a header and a title, and this file hangs a list under them and refills it on every
- * `LV_EVENT_SCREEN_LOADED`. Refilling rather than fetching once means a value an admin changes
- * mid-event shows up the next time the player opens the screen, and that every visit refreshes the
- * copy on the SD card that `api.cpp` falls back to when the network is gone.
+ * `api/my/expertise` is read every time Expertise is opened from home, so a value an admin changes
+ * mid-event shows up on the next visit and the copy on the SD card that `api.cpp` falls back to
+ * offline stays current. Moving between the two levels redraws what was read.
  *
- * The server sends this device no icons: they are SVG documents, which LVGL cannot draw and the
- * ESP32 cannot afford to parse. Icons come off the SD card instead, pre-rasterized by the site's
- * icon-pack export (`manage/expertise`), keyed on expertise id. Bars and icons are tinted with the
- * group's colour, and rows arrive sorted by group, so each group is drawn under its own heading.
+ * The server sends this device no icons: they are SVG documents, which LVGL cannot draw. They come
+ * off the SD card instead, pre-rasterized by the site's icon-pack export (`manage/expertise`), as
+ * A8 masks tinted with the group's colour. `A:` is LVGL's stdio driver, rooted at `/sd/`. A missing
+ * file draws nothing and keeps its space.
  */
 
 /** Expertise values share the 0-100 scale the site's point-cost table is defined over. */
@@ -28,154 +26,187 @@
 /** Matches `ICON_SIZE` in the site's `icon-export.ts`: the pack is rasterized at exactly this. */
 #define ICON_SIZE 24
 
-static lv_obj_t * expertiseList = NULL;
+/** Rows of this height before the list scrolls; fewer share the space between them. */
+#define ROW_MIN_HEIGHT 46
 
-/** `#rrggbb` from the API, or the theme's default when the group has no colour set. */
-static lv_color_t parseColor(const char * hex, lv_color_t fallback)
+/** Rows arrive sorted by group, so a group is a run of entries with one name. */
+static JsonDocument document;
+/** Why there is nothing to draw, or NULL when there is. */
+static const char *problem = NULL;
+
+/** `#rrggbb` from the API, or the accent when the group has no colour set. */
+static lv_color_t parseColor(const char *hex)
 {
-    if (hex == NULL || strlen(hex) != 7 || hex[0] != '#') return fallback;
-    char * end = NULL;
+    if (hex == NULL || strlen(hex) != 7 || hex[0] != '#') return THEME_ACCENT;
+    char *end = NULL;
     const long value = strtol(hex + 1, &end, 16);
-    if (end == NULL || *end != '\0') return fallback;
+    if (end == NULL || *end != '\0') return THEME_ACCENT;
     return lv_color_hex((uint32_t)value);
 }
 
-static void addGroupHeading(const char * name)
+static void addSdIcon(lv_obj_t *parent, const char *folder, int id, int size, lv_color_t color)
 {
-    lv_obj_t * heading = lv_label_create(expertiseList);
-    lv_obj_set_width(heading, lv_pct(100));
-    lv_label_set_text(heading, name);
-    lv_obj_set_style_text_font(heading, &lv_font_montserrat_12, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_opa(heading, 160, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_top(heading, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-}
-
-/**
- * The icon for one expertise, off the SD card.
- *
- * `A:` is LVGL's stdio driver, rooted at `/sd/` (`LV_FS_STDIO_PATH`), so this resolves to
- * `/sd/icons/expertise/<id>.bin` — an `LV_COLOR_FORMAT_A8` image written by the site's icon-pack
- * export. A8 is a bare alpha mask, which LVGL tints with the widget's `image_recolor`, so the group
- * colour comes from the API at draw time and is not baked into the file.
- *
- * A missing file is not an error: LVGL draws nothing and the slot still holds the row's indent, so
- * a card with a partial pack, or none at all, lines up with one that has every icon.
- */
-static void addIcon(lv_obj_t * row, int expertiseId, lv_color_t color)
-{
-    lv_obj_t * icon = lv_image_create(row);
-    lv_obj_set_size(icon, ICON_SIZE, ICON_SIZE);
-
     char path[48];
-    lv_snprintf(path, sizeof(path), "A:icons/expertise/%d.bin", expertiseId);
-    lv_image_set_src(icon, path);
-
-    lv_obj_set_style_image_recolor(icon, color, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_snprintf(path, sizeof(path), "A:icons/%s/%d.bin", folder, id);
+    lv_obj_t *icon = uiIcon(parent, path, color);
+    lv_obj_set_size(icon, size, size);
+    lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_STRETCH);
 }
 
-static void addBar(int expertiseId, const char * name, int value, lv_color_t color)
+static void load()
 {
-    lv_obj_t * row = lv_obj_create(expertiseList);
-    lv_obj_remove_style_all(row);
-    lv_obj_set_width(row, lv_pct(100));
-    lv_obj_set_height(row, 30);
-    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(row, 6, LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    addIcon(row, expertiseId, color);
-
-    // Everything but the icon shares the rest of the row, so no width does arithmetic on 320.
-    lv_obj_t * body = lv_obj_create(row);
-    lv_obj_remove_style_all(body);
-    lv_obj_set_height(body, lv_pct(100));
-    lv_obj_set_flex_grow(body, 1);
-    lv_obj_remove_flag(body, LV_OBJ_FLAG_SCROLLABLE);
-
-    lv_obj_t * nameLabel = lv_label_create(body);
-    lv_label_set_text(nameLabel, name);
-    lv_obj_set_style_text_font(nameLabel, &lv_font_montserrat_12, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_align(nameLabel, LV_ALIGN_TOP_LEFT, 0, 0);
-
-    lv_obj_t * valueLabel = lv_label_create(body);
-    lv_label_set_text_fmt(valueLabel, "%d", value);
-    lv_obj_set_style_text_font(valueLabel, &lv_font_montserrat_12, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_align(valueLabel, LV_ALIGN_TOP_RIGHT, 0, 0);
-
-    lv_obj_t * bar = lv_bar_create(body);
-    lv_obj_set_size(bar, lv_pct(100), 8);
-    lv_obj_align(bar, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-    lv_bar_set_range(bar, 0, EXPERTISE_MAX);
-    lv_bar_set_value(bar, value, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(bar, color, LV_PART_INDICATOR | LV_STATE_DEFAULT);
-}
-
-static void addMessage(const char * text)
-{
-    lv_obj_t * label = lv_label_create(expertiseList);
-    lv_obj_set_width(label, lv_pct(100));
-    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
-    lv_label_set_text(label, text);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_12, LV_PART_MAIN | LV_STATE_DEFAULT);
-}
-
-static void fillExpertise(lv_event_t * e)
-{
-    LV_UNUSED(e);
-    lv_obj_clean(expertiseList);
+    problem = NULL;
+    document.clear();
 
     // The version this device believes it is: a stored body for any other character is not used.
     const ApiResult result = apiGet("my/expertise", currentCharacter.versionId);
     if (result.body == "") {
-        addMessage("No connection, and nothing stored yet.");
+        problem = "No connection, and nothing stored yet.";
         return;
     }
 
-    JsonDocument document;
     const DeserializationError error = deserializeJson(document, result.body);
     if (error) {
         Serial.print("expertise: JSON error ");
         Serial.println(error.c_str());
-        addMessage("Could not read your expertise.");
+        problem = "Could not read your expertise.";
         return;
     }
 
-    JsonArray expertise = document["expertise"].as<JsonArray>();
-    if (expertise.isNull() || expertise.size() == 0) {
-        addMessage("No expertise on record.");
-        return;
-    }
+    if (document["expertise"].as<JsonArray>().size() == 0) problem = "No expertise on record.";
+}
 
-    const lv_color_t fallback = lv_palette_main(LV_PALETTE_BLUE);
-    String currentGroup = "";
-    for (JsonObject entry : expertise) {
-        const String groupName = entry["groupName"] | "";
-        if (groupName != currentGroup) {
-            currentGroup = groupName;
-            addGroupHeading(groupName.c_str());
-        }
-        addBar(entry["id"] | 0, entry["name"] | "?", entry["value"] | 0,
-               parseColor(entry["groupColor"], fallback));
+/** How many entries from `first` on share its group, and their mean value. */
+static int groupSize(int first, int *mean)
+{
+    JsonArray entries = document["expertise"].as<JsonArray>();
+    const int group = entries[first]["group"] | 0;
+    int count = 0;
+    long total = 0;
+    for (int i = first; i < (int)entries.size() && (entries[i]["group"] | 0) == group; i++) {
+        total += entries[i]["value"] | 0;
+        count++;
+    }
+    if (mean != NULL) *mean = count == 0 ? 0 : (int)(total / count);
+    return count;
+}
+
+static void viewGroup(int first);
+
+static void onGroup(lv_event_t *event)
+{
+    uiGo(viewGroup, (int)(intptr_t)lv_event_get_user_data(event));
+}
+
+/** The banner of the group, then a row per expertise. `first` is the group's first entry. */
+static void viewGroup(int first)
+{
+    lv_obj_t *screen = uiBegin();
+    uiHeader(screen, "Expertise", uiViewExpertise);
+
+    JsonArray entries = document["expertise"].as<JsonArray>();
+    JsonObject head = entries[first];
+    const lv_color_t color = parseColor(head["groupColor"]);
+    int mean = 0;
+    const int count = groupSize(first, &mean);
+
+    lv_obj_t *banner = uiBox(screen);
+    lv_obj_set_size(banner, lv_pct(100), 56);
+    lv_obj_set_style_border_color(banner, color, LV_PART_MAIN);
+    lv_obj_set_style_border_width(banner, 2, LV_PART_MAIN);
+    lv_obj_set_style_border_side(banner, LV_BORDER_SIDE_BOTTOM, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(banner, 9, LV_PART_MAIN);
+    lv_obj_set_flex_flow(banner, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(banner, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(banner, 10, LV_PART_MAIN);
+    addSdIcon(banner, "expertise-groups", head["group"] | 0, 32, color);
+
+    lv_obj_t *title = uiBox(banner);
+    lv_obj_set_height(title, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(title, 1);
+    lv_obj_set_flex_flow(title, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(title, 3, LV_PART_MAIN);
+    lv_obj_t *name = uiText(title, head["groupName"] | "?", &font_courier_18, color);
+    lv_obj_set_height(name, lv_font_get_line_height(&font_courier_18));
+    lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+    uiBar(title, mean, 12, color);
+
+    lv_obj_t *list = uiScroll(screen);
+    for (int i = first; i < first + count; i++) {
+        JsonObject entry = entries[i];
+        lv_obj_t *row = uiBox(list);
+        lv_obj_set_width(row, lv_pct(100));
+        lv_obj_set_flex_grow(row, 1);
+        lv_obj_set_style_min_height(row, ROW_MIN_HEIGHT, LV_PART_MAIN);
+        lv_obj_set_style_border_color(row, THEME_LINE, LV_PART_MAIN);
+        lv_obj_set_style_border_width(row, i == first + count - 1 ? 0 : 1, LV_PART_MAIN);
+        lv_obj_set_style_border_side(row, LV_BORDER_SIDE_BOTTOM, LV_PART_MAIN);
+        lv_obj_set_style_pad_hor(row, 9, LV_PART_MAIN);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(row, 10, LV_PART_MAIN);
+        addSdIcon(row, "expertise", entry["id"] | 0, ICON_SIZE, color);
+
+        lv_obj_t *body = uiBox(row);
+        lv_obj_set_height(body, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(body, 1);
+        lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_row(body, 3, LV_PART_MAIN);
+        lv_obj_t *label = uiText(body, entry["name"] | "?", &font_courier_18, THEME_TEXT);
+        lv_obj_set_height(label, lv_font_get_line_height(&font_courier_18));
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+        uiBar(body, min(entry["value"] | 0, EXPERTISE_MAX), 7, color);
     }
 }
 
-void uiExpertiseInit()
+void uiViewExpertise(int refresh)
 {
-    // The generated title sits in the middle of the screen; the list needs that room.
-    lv_obj_set_align(ui_ExpertiseTitle, LV_ALIGN_TOP_MID);
-    lv_obj_set_x(ui_ExpertiseTitle, 0);
-    lv_obj_set_y(ui_ExpertiseTitle, 30);
+    lv_obj_t *screen = uiBegin();
+    uiHeader(screen, "Expertise", uiViewHome);
 
-    expertiseList = lv_obj_create(ui_Expertise);
-    lv_obj_set_size(expertiseList, 320, 186);
-    lv_obj_align(expertiseList, LV_ALIGN_TOP_MID, 0, 52);
-    lv_obj_set_flex_flow(expertiseList, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_bg_opa(expertiseList, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(expertiseList, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_all(expertiseList, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_row(expertiseList, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
+    if (refresh) {
+        // The request blocks, so put the header and a note on the panel before making it.
+        lv_obj_t *wait = uiText(screen, "Loading...", &font_vt323_20, THEME_DIM);
+        lv_obj_set_style_pad_all(wait, 9, LV_PART_MAIN);
+        lv_refr_now(NULL);
+        load();
+        lv_obj_delete(wait);
+    }
 
-    lv_obj_add_event_cb(ui_Expertise, fillExpertise, LV_EVENT_SCREEN_LOADED, NULL);
+    lv_obj_t *grid = uiScroll(screen);
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_all(grid, 6, LV_PART_MAIN);
+    lv_obj_set_style_pad_gap(grid, 6, LV_PART_MAIN);
+
+    if (problem != NULL) {
+        uiText(grid, problem, &font_vt323_20, THEME_BODY);
+        return;
+    }
+
+    JsonArray entries = document["expertise"].as<JsonArray>();
+    int mean = 0;
+    for (int first = 0; first < (int)entries.size(); first += groupSize(first, NULL)) {
+        groupSize(first, &mean);
+        JsonObject head = entries[first];
+        const lv_color_t color = parseColor(head["groupColor"]);
+
+        lv_obj_t *tile = uiBox(grid);
+        lv_obj_set_size(tile, 148, 92);
+        lv_obj_set_style_border_color(tile, color, LV_PART_MAIN);
+        lv_obj_set_style_border_width(tile, 2, LV_PART_MAIN);
+        lv_obj_set_style_pad_hor(tile, 5, LV_PART_MAIN); // "Information" needs the width
+        lv_obj_set_style_pad_ver(tile, 5, LV_PART_MAIN);
+
+        addSdIcon(tile, "expertise-groups", head["group"] | 0, 36, color);
+
+        lv_obj_t *level = uiBar(tile, mean, 10, color);
+        lv_obj_set_width(level, 80);
+        lv_obj_align(level, LV_ALIGN_TOP_RIGHT, 0, 13);
+
+        lv_obj_t *name = uiText(tile, head["groupName"] | "?", &font_courier_18, THEME_TEXT);
+        lv_obj_set_style_text_line_space(name, -3, LV_PART_MAIN);
+        lv_obj_align(name, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+
+        uiOnTap(tile, onGroup, first);
+    }
 }

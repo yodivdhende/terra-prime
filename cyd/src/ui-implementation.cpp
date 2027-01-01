@@ -4,10 +4,8 @@
 #include <TFT_eSPI.h>
 #include <ui/ui.h>
 #include <globals.h>
-#include <character.h>
-#include <ui-expertise.h>
-#include <ui-implants.h>
-#include <ui-status-bar.h>
+#include <ui-shell.h>
+#include <ui-views.h>
 #include <XPT2046_Touchscreen.h>
 
 /*Don't forget to set Sketchbook location in File/Preferences to the path of your UI project (the parent foder of this INO file)*/
@@ -150,14 +148,12 @@ void uiSetup()
 
     lv_tick_set_cb(my_tick_get_cb);
 
-    ui_init();
-    // Screen contents that come from the API live outside the generated `ui/`, and are wired up
-    // once the generated objects exist.
-    uiExpertiseInit();
-    uiImplantsInit();
-    // The header's battery and WiFi icons are the same: generated as one static frame, given their
-    // state from outside.
-    uiStatusBarInit();
+    // The theme `ui_init()` would set, for the generated loading, loot and virus screens. It is not
+    // called itself: it would also build the generated home, list and header this UI replaces.
+    lv_display_set_theme(disp, lv_theme_default_init(disp, lv_palette_main(LV_PALETTE_BLUE),
+                                                     lv_palette_main(LV_PALETTE_RED), true,
+                                                     LV_FONT_DEFAULT));
+    uiShellStart(uiViewHome);
 
     Serial.println("Setup done");
 }

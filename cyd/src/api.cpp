@@ -27,44 +27,49 @@
  */
 
 /** The live request. Returns "" for anything that is not a 200 with a body. */
-static String httpGet(const String& path)
+static String httpRequest(const char* method, const String& path)
 {
   if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("apiGet: no WiFi");
+    Serial.println("api: no WiFi");
     return "";
   }
 
   WiFiClient client;
   HTTPClient http;
   const String url = api_url + path;
-  Serial.print("apiGet: ");
-  Serial.println(url);
+  Serial.printf("api: %s %s\n", method, url.c_str());
 
   http.setConnectTimeout(3000);
   http.setTimeout(5000);
   if (http.begin(client, url) == false) {
-    Serial.println("apiGet: begin failed");
+    Serial.println("api: begin failed");
     return "";
   }
 
   if (deviceUid.length() > 0) http.addHeader("X-Device-Uid", deviceUid);
   if (sessionToken.length() > 0) http.addHeader("Cookie", "session-token=" + sessionToken);
+  // SvelteKit refuses a cross-origin POST that could have come from an HTML form; JSON cannot.
+  http.addHeader("Content-Type", "application/json");
 
-  const int status = http.GET();
+  const int status = http.sendRequest(method);
   String payload = "";
   if (status == HTTP_CODE_OK) {
     payload = http.getString();
   } else {
-    Serial.print("apiGet: HTTP ");
-    Serial.println(status);
+    Serial.printf("api: HTTP %d\n", status);
   }
   http.end();
   return payload;
 }
 
+String apiPost(const String& path)
+{
+  return httpRequest("POST", path);
+}
+
 ApiResult apiGet(const String& path, int characterVersionId)
 {
-  const String fresh = httpGet(path);
+  const String fresh = httpRequest("GET", path);
   if (fresh != "") {
     cacheWrite(path, fresh, characterVersionId);
     return { fresh, false };

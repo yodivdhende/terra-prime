@@ -5,7 +5,8 @@
 	import { sectionManager } from '$lib/managers/section-manager.svelte';
 
 	const roles = $derived(CREDENTIAL_MANAGER.credentials.roles);
-	let manageOpen = $state(false);
+	let manageCharactersOpen = $state(false);
+	let manageEventsOpen = $state(false);
 	let characterOpen = $state(false);
 	const isAdmin = $derived(roles.includes('admin'));
 
@@ -23,20 +24,26 @@
 		{:else}
 			<a class="entry" href={resolve('/manage/users')}>Users</a>
 			<a class="entry" href={resolve('/manage/events')}>Events</a>
-			<button class="entry folder" onclick={() => (manageOpen = !manageOpen)}>
-				<span class="arrow">{manageOpen ? 'v' : '>'}</span>
-				<span class="name">Manage</span>
+			<button class="entry folder" onclick={() => (manageCharactersOpen = !manageCharactersOpen)}>
+				<span class="arrow">{manageCharactersOpen ? 'v' : '>'}</span>
+				<span class="name">Manage Characters</span>
 			</button>
-			{#if manageOpen}
+			{#if manageCharactersOpen}
 				<a class="entry child" href={resolve('/manage/expertise')}>Expertise</a>
 				<a class="entry child" href={resolve('/manage/expertise/groups')}>Expertise Groups</a>
 				<a class="entry child" href={resolve('/manage/expertise/point-costs')}
 					>Expertise Point Costs</a
 				>
-				<a class="entry child" href={resolve('/manage/expertise/tests')}>Expertise Tests</a>
 				<a class="entry child" href={resolve('/manage/items')}>Items</a>
 				<a class="entry child" href={resolve('/manage/implants')}>Implants</a>
 				<a class="entry child" href={resolve('/manage/companies')}>Companies</a>
+			{/if}
+			<button class="entry folder" onclick={() => (manageEventsOpen = !manageEventsOpen)}>
+				<span class="arrow">{manageEventsOpen ? 'v' : '>'}</span>
+				<span class="name">Manage Events</span>
+			</button>
+			{#if manageEventsOpen}
+				<a class="entry child" href={resolve('/manage/expertise/tests')}>Expertise Tests</a>
 				<a class="entry child" href={resolve('/manage/missions')}>Missions</a>
 				<a class="entry child" href={resolve('/manage/devices')}>Devices</a>
 			{/if}
